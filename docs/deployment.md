@@ -877,6 +877,18 @@ sudo systemctl restart sycache@6379
 3. agent 在已安装且签名通过的新版本存在时会自升级；手工升级再执行一次 `install-agent.sh`，然后 `systemctl restart sycache-agent`。重启 agent **不会**停止缓存实例。
    控制台的「升级 agent」只替换 agent 二进制，**不会**更新 wrapper 与 systemd 单元（它们由 DEB/RPM 或 `install-agent.sh` 安装）。涉及 wrapper 或单元的修复（如 0.2.2 的引擎版本目录权限与 agent 自动重启），必须在各缓存主机上用新版安装包或再执行一次 `install-agent.sh`。
 
+**升级到 0.2.3 的注意事项**（修复了真机上发现的备份、参数变更、哨兵故障转移与集群创建问题）：
+
+- 在每台缓存主机上安装新版 DEB/RPM（实例单元文件的 `UMask` 由 `0077` 改为 `0027`），再重启实例，新的文件权限才对新写出的文件生效。
+- 老实例在旧 `UMask` 下写出的 `dump.rdb`、`sycache.conf`、`sycache-sentinel.conf` 是 0600、agent 读不到。重启后若仍遇到备份报 `permission denied` 或参数变更被回滚，在该主机上执行一次：
+
+  ```bash
+  sudo chmod g+r /home/atwasoft/sycache/instances/*/dump.rdb /home/atwasoft/sycache/instances/*/sycache.conf /home/atwasoft/sycache/instances/*/sycache-sentinel.conf 2>/dev/null
+  ```
+
+- **已有的哨兵部署单元需要重建**：哨兵所需的 ACL 与互相认证的配置是创建实例时写入的，升级 agent 不会补写。在升级后新建的哨兵单元才有故障转移能力；在此之前，已有哨兵单元不会自动故障转移。
+- 控制台与 agent 也要升级（`install-agent.sh` 或新版包），集群再均衡预览需要新版 agent 上报槽位。
+
 ### 10.4 卸载
 
 DEB/RPM 在仍有 `sycache@*` 实例运行时**拒绝卸载**，先停实例（或在控制台停）。
