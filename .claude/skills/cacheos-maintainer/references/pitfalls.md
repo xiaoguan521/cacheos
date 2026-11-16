@@ -52,12 +52,33 @@
 25. **数据面安装路径是 `/home/atwasoft/sycache`**，仓库里没有 `home1`。曾有人问过 `/home1/atwasoft/sycache`，该问题没有得到确认；改路径前先找负责人确认，它牵涉 wrapper 的目录校验、systemd 单元、sudoers、安装脚本和文档。
 26. macOS 开发注意：`sed -i` 要写 `sed -i ''`，且对符号链接会失败（`deploy/sycache-agent.service` 是指向 packaging 的符号链接，改目标文件）；zsh 不会把 `$VAR` 按空格拆词（用函数或数组）；`grep --include=*.go` 在 zsh 里要给 glob 加引号。
 27. 服务器不能访问 GitHub 时，所有制品从本机 `scp` 上传；通过 `ssh 'pkill -f ...'` 杀进程时，匹配串会匹配到 ssh 自己的 shell，用 `[w]hile` 括号写法避开。
+28. **实例（用户 `sycache`）与 agent（用户 `sycache-agent`）只通过 `sycache` 组共享文件。** 实例写出的 `dump.rdb`、`sycache.conf`、`sycache-sentinel.conf` 必须组可读，否则：备份读不到 RDB（`permission denied`）、参数变更在 `CONFIG REWRITE` 之后读不到配置而被回滚。所以实例单元的 `UMask` 是 `0027`，不能是 `0077`；agent 自己写给引擎读的文件（恢复出来的 RDB）要 `0640`。单测都在同一个用户下跑，发现不了这类问题，只有真机或多用户环境能测出来。有 `TestInstanceUnitKeepsGroupReadForAgent`、`TestRestoredRDBIsReadableByInstanceGroup` 防回退。
+29. **数据节点上的哨兵账号必须有 `&__sentinel__:hello` 频道权限。** ACL 默认拒绝全部频道；只给 `+publish +subscribe` 命令而没有频道，哨兵互相发现不了。但不能放开 `allchannels`，只给这一个频道（`TestDataNodeSentinelACLGrantsOnlyTheHelloChannel`）。
+30. **哨兵之间互相连接也要认证。** 每个哨兵的配置里要有 `sentinel sentinel-user / sentinel-pass`，且被连的哨兵上要有对应账号，该账号至少允许 `+auth +ping +client|setname +sentinel|is-master-down-by-addr`（`TestSentinelConfLetsPeerSentinelsAuthenticateAndVote`）。缺了以后现象是：哨兵日志里有 `+sdown master` 却没有 `+odown`、没有 `+sentinel` 对端，永远不故障转移。判断办法：对哨兵执行 `SENTINEL SENTINELS <名>`，对端若是 `s_down` 且 `last-ok-ping-reply` 不更新，就是认证问题。
+31. **读 `CLUSTER NODES` 要跳过 `handshake` / `noaddr` 节点**（`clusterNodeIDs`）。握手中节点的 ID 是临时随机值，握手完成会换掉；拿它去 `CLUSTER REPLICATE` 会得到 `ERR Unknown node`，创建集群失败。
+32. **agent 要上报 `cluster_node_id` 与 `cluster_slots`**（来自 `CLUSTER NODES` 的 myself 行，`clusterSelf`）。控制台的槽位再均衡预览读这两个值，agent 不报的话预览永远是 `has not reported its cluster state yet`。
+33. **形态对主机数的要求**（都要求"不同机器"）：主从至少 2 台；**哨兵 5 台**（2 个数据实例 + 3 个哨兵各占一台，`host_ids` 若指定必须列满 5 台）；集群每个分片的主副本在不同主机上，3 分片 × 1 副本最少 2 台，分片之间可以共用主机。单台服务器只能测单机。
+34. **主机重启后实例不会自动起来。** wrapper 按设计不提供 `enable`，实例单元是 `disabled`，agent 重启后也不会主动拉起已受管的实例。在容器模拟的主机上：停掉主节点所在主机再启动，旧主实例一直是 `stopped`，没有重新以从节点身份加入。这是**未决的产品缺口**（可选方向：agent 启动时对受管实例执行 `start`，或创建实例时 `enable`；任何一种都动到 wrapper 的安全边界，要先评审）。接手时不要假设"重启主机会自愈"。
 
 ## 已知未验证 / 未做（接手时先看这里）
 
-- **主从、哨兵、集群、在线迁移、迁槽**没有在真实多主机环境验证过，相关逻辑（创建请求构造、迁移锁、副本等主节点就绪）只有单测。
-- Web 命令行、备份恢复、扩展模块在真机上没验证（模块包只在容器里验证）。
-- 麒麟 V10、统信 UOS 实机安装验证、国密（P6）认证、跨厂商迁移演练仍待环境。
+**已验证**（2026-11-16，测试密钥构建 + 数据面 0.2.2 发布包，见 `real-host-verification.md`；其中主从、哨兵、集群、迁移、再均衡是在**同一台服务器上用 systemd 容器模拟 5 台主机**验证的，不是 5 台物理机）：
+
+- 单机：创建、业务账号、Web 命令行（71 条拒绝命令逐条 403、授权、二次验证、返回截断、审计不含参数值）、备份与恢复、参数变更（热生效与滚动）、扩展模块（JSON / 布隆 / 搜索，含 RDB 往返）、授权过期只读与启停、控制台与 agent 重启不影响实例。
+- 主从：跨主机创建、复制、从节点拒写、主备切换、滚动改参数、加副本。
+- 哨兵：整机故障后约 33 秒自动选主，新主可写，数据保留。
+- 集群：3 分片 × 1 副本创建、跨节点读写、在线迁槽、分片内故障转移、再均衡预览与执行（键不丢）。
+- 迁移（`full` 模式）：字符串 / 哈希 / 列表 / 集合 / 有序集合与 TTL 全部一致；迁移期间同一单元再建迁移或改参数返回 `UNIT_BUSY`（迁移锁）。
+
+**这次验证发现并修复的缺陷**（上面第 28–32 条，随修复 PR 合并、发布新版本后生效；需要新版本是因为改了数据面单元文件）。
+
+**未验证 / 未做**：
+
+- 迁移的 `full_incremental`（复制流增量）模式与最终切换（cutover）。
+- **真实多台物理机**（跨机网络、跨可用区反亲和）、aarch64 真机、麒麟 V10 / 统信 UOS 实机。
+- 集群的原生 TLS、哨兵 / 集群形态下的备份恢复、集群形态下的扩展模块。
+- 主机重启后的恢复行为（第 34 条，已知缺口）。
 - 没有用**已签名的正式控制台 / agent**做过端到端验证（正式版不发布这些二进制，只有测试密钥构建的验证）。
 - 前端没有单元测试框架，只有 `web/e2e/ui-acceptance.cjs` 端到端冒烟；`web/src/utils` 里的纯逻辑无测试。
+- 国密（P6）认证、跨厂商迁移演练仍待环境。
 - 规格书 `docs/spec/README.md` 里 P2–P6 各阶段仍有"待实机验收"的遗留项，以该文件为准。
