@@ -6,6 +6,7 @@
 
 - 设计规格书：[CacheOS 缓存中间件商业方案 v1.0](https://claude.ai/artifact/EXSjwWRU3s5Dsyfh221yNV)（索引与进度见 [`docs/spec/`](docs/spec/README.md)）
 - 编码规则：[`CLAUDE.md`](CLAUDE.md)（所有编码 Agent 与开发者必读）
+- 维护手册（架构地图、修改套路、发版与验证、踩坑清单）：[`.claude/skills/cacheos-maintainer/`](.claude/skills/cacheos-maintainer/SKILL.md)，Claude Code 中会按任务自动加载，也可直接阅读
 - 快速开始：[`docs/quickstart.md`](docs/quickstart.md)（从安装控制台到连接第一个实例）
 - 部署手册（独立 / 控制台 / Docker、发版与镜像、验证与排障）：[`docs/deployment.md`](docs/deployment.md)
 - 发布包与下载安装说明（含可选的扩展数据类型模块包 `sycache-modules`）：[`docs/release-assets.md`](docs/release-assets.md)
