@@ -49,7 +49,7 @@
 
 ## 路径与环境
 
-25. **数据面安装路径是 `/home/atwasoft/sycache`**，仓库里没有 `home1`。曾有人问过 `/home1/atwasoft/sycache`，该问题没有得到确认；改路径前先找负责人确认，它牵涉 wrapper 的目录校验、systemd 单元、sudoers、安装脚本和文档。
+25. **数据面安装路径是 `/home/atwasoft/sycache`**，负责人已确认这就是正确路径（没有 `home1`，曾有人写成 `/home1/atwasoft/sycache`，那是笔误）。不要改这个路径：它被 wrapper 的目录校验、systemd 单元、sudoers、安装脚本、打包脚本和文档共同依赖。
 26. macOS 开发注意：`sed -i` 要写 `sed -i ''`，且对符号链接会失败（`deploy/sycache-agent.service` 是指向 packaging 的符号链接，改目标文件）；zsh 不会把 `$VAR` 按空格拆词（用函数或数组）；`grep --include=*.go` 在 zsh 里要给 glob 加引号。
 27. 服务器不能访问 GitHub 时，所有制品从本机 `scp` 上传；通过 `ssh 'pkill -f ...'` 杀进程时，匹配串会匹配到 ssh 自己的 shell，用 `[w]hile` 括号写法避开。
 
