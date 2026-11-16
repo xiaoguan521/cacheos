@@ -25,7 +25,7 @@
 | `sycache-debuginfo-<版本>-<架构>.tar.gz` | 调试符号，故障分析使用，不用于安装 |
 | `sycache-<版本>-<架构>.spdx.json` | 对应架构的 SPDX SBOM |
 | `BUILDINFO-<架构>` | 对应架构的构建来源与补丁信息 |
-| `<版本>.csaf.json` | VEX 记录 |
+| `<版本>.csaf.json` | 该版本的 VEX 记录（每个 Release 只带自己版本的一份） |
 | `SHA256SUMS` | Release 全部资产的 SHA-256 校验清单 |
 
 其中 `<版本>` 不带 `v`，例如标签 `v0.1.0` 对应版本 `0.1.0`。正式发布包

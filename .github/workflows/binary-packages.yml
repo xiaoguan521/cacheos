@@ -177,6 +177,15 @@ jobs:
           ) > dist/SHA256SUMS
           (cd dist && sha256sum -c SHA256SUMS)
 
+      - name: Stage current VEX record
+        shell: bash
+        run: |
+          # Release 只带当前版本的 VEX；旧版本的声明留在各自的 Release 里。
+          set -euo pipefail
+          current="$(awk '/^current:/{print $2}' dataplane/versions.yaml)"
+          test -s "security/vex/$current.csaf.json"
+          cp "security/vex/$current.csaf.json" dist/
+
       - name: Publish package artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -190,7 +199,7 @@ jobs:
             dist/*.spdx.json
             dist/BUILDINFO
             dist/SHA256SUMS
-            security/vex/*.csaf.json
+            dist/*.csaf.json
 
   modules-packages:
     # 扩展数据类型模块的独立可选包（ADR 0002，方案 B）：在 ubuntu 24.04 工具链上构建，
