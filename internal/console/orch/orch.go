@@ -971,11 +971,16 @@ func clusterAddress(h *store.Host, port uint32) string {
 	return fmt.Sprintf("%s:%d", addr, port)
 }
 
+// clusterNodeIDs 解析 CLUSTER NODES，返回 地址 → 节点 ID。握手中（handshake）与地址未知（noaddr）的条目
+// 不算：握手阶段的 ID 是临时随机值，握手完成后会被真实 ID 替换，拿它去 CLUSTER REPLICATE 会得到 "Unknown node"。
 func clusterNodeIDs(raw []byte) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(string(raw), "\n") {
 		f := strings.Fields(line)
-		if len(f) < 2 || len(f[0]) != 40 {
+		if len(f) < 3 || len(f[0]) != 40 {
+			continue
+		}
+		if strings.Contains(f[2], "handshake") || strings.Contains(f[2], "noaddr") {
 			continue
 		}
 		addr := strings.Split(f[1], "@")[0]

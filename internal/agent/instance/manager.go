@@ -1627,6 +1627,12 @@ func (m *Manager) Restore(ctx context.Context, req *agentv1.Restore) error {
 	if err != nil {
 		return err
 	}
+	// 实例用户（sycache）与 agent 同属 sycache 组：0600 会让引擎启动时读不到恢复出来的 RDB。组可读、其他人不可读。
+	if err := out.Chmod(0o640); err != nil {
+		out.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
 	if _, err := io.Copy(io.MultiWriter(out, h), src); err != nil {
 		out.Close()
 		_ = os.Remove(tmp)

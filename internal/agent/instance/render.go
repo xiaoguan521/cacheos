@@ -46,8 +46,9 @@ var ReplRules = []string{"-@all", "+psync", "+sync", "+replconf", "+ping", "+aut
 var ClusterRules = []string{"~*", "&*", "-@all", "+restore", "+restore-asking", "+select", "+ping", "+auth"}
 
 // DataSentinelRules：数据节点上供 sycache-sentinel 监控和切换使用的最小权限。
+// 哨兵靠 __sentinel__:hello 频道互相发现并凑够法定票数，ACL 默认拒绝全部频道，所以必须单独授予这一个频道，不能放开 allchannels。
 // SENTINEL 子命令只存在于哨兵进程，不能写入普通 server 的 ACL 文件。
-var DataSentinelRules = []string{"-@all", "+multi", "+exec", "+slaveof", "+replicaof", "+ping", "+info", "+role",
+var DataSentinelRules = []string{"&__sentinel__:hello", "-@all", "+multi", "+exec", "+slaveof", "+replicaof", "+ping", "+info", "+role",
 	"+config|get", "+config|set", "+config|rewrite", "+client|setname", "+client|kill", "+subscribe", "+publish", "+script|kill", "+auth"}
 
 // SentinelRules：哨兵进程自身支持的监控与切换权限。普通 server 上的
@@ -56,6 +57,10 @@ var SentinelRules = []string{"allchannels", "-@all", "+ping", "+info", "+role", 
 	"+subscribe", "+psubscribe", "+publish", "+auth",
 	"+sentinel|get-master-addr-by-name", "+sentinel|masters", "+sentinel|master", "+sentinel|replicas", "+sentinel|sentinels", "+sentinel|myid",
 	"+sentinel|monitor", "+sentinel|remove", "+sentinel|set", "+sentinel|reset", "+sentinel|failover"}
+
+// PeerSentinelRules：哨兵之间互相连接所需的最小权限。对端只会发 AUTH、CLIENT SETNAME、PING，
+// 以及投票与判定主节点下线用的 SENTINEL IS-MASTER-DOWN-BY-ADDR；不授予任何管理命令。
+var PeerSentinelRules = []string{"-@all", "+auth", "+ping", "+client|setname", "+sentinel|is-master-down-by-addr"}
 
 // ReaderRules 只在显式授权的 Key 查看请求中使用。它与 agent 管理账号分离，
 // 不包含 CONFIG、SCAN 或任意运维命令；默认不会把值返回给控制台。
@@ -193,6 +198,10 @@ func (l Layout) SentinelConf(st *State, c *agentv1.CreateInstance) string {
 		fmt.Fprintf(&b, "sentinel monitor %s %s %d %d\n", n, c.GetSentinelMasterHost(), c.GetSentinelMasterPort(), c.GetSentinelQuorum())
 		if c.GetMasterauth() != "" {
 			fmt.Fprintf(&b, "sentinel auth-user %s %s\nsentinel auth-pass %s %s\n", n, UserSentinel, n, quote(c.GetMasterauth()))
+			// 哨兵之间互相认证：同一部署单元的哨兵共用一份 masterauth，对端的 sycache-sentinel 账号只允许 PING / 投票。
+			// 没有这两行时对端 PING 被拒，哨兵互相判 +sdown，凑不够法定票数，不会自动故障转移。
+			fmt.Fprintf(&b, "user %s on #%s %s\n", UserSentinel, sha(c.GetMasterauth()), strings.Join(PeerSentinelRules, " "))
+			fmt.Fprintf(&b, "sentinel sentinel-user %s\nsentinel sentinel-pass %s\n", UserSentinel, quote(c.GetMasterauth()))
 		}
 	}
 	return b.String()

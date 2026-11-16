@@ -67,6 +67,9 @@
 - **引擎安装在 wrapper 里**（`engineupdate.Install` 以 root 运行），不在 agent 进程里。
 - **agent 自升级后以退出码 0 退出，靠 systemd 重新拉起**（`selfupdate.MaybeExec` 在启动时 exec 暂存的新版本）。所以 agent 的 systemd 单元必须是 `Restart=always`。
 - **控制台的"升级 agent"只替换 agent 二进制**，不会替换 wrapper 和 systemd 单元。涉及这两者的修复必须用新版 DEB/RPM 或重跑 `deploy/install-agent.sh`。
+- **实例与 agent 靠 `sycache` 组共享文件**：实例（用户 `sycache`）写 `dump.rdb`、`sycache.conf`、`sycache-sentinel.conf`，agent（用户 `sycache-agent`，同属 `sycache` 组）要读它们（备份读 RDB，参数变更在 `CONFIG REWRITE` 后读配置算哈希）。所以实例单元 `UMask=0027`，agent 写给引擎读的文件用 `0640`。改任何一边的 umask / 文件模式前先想清楚这条契约（`pitfalls.md` 第 28 条）。
+- **哨兵的 ACL 有两套**：数据节点上的 `sycache-sentinel` 账号（`DataSentinelRules`，只给 `__sentinel__:hello` 频道），以及哨兵实例自己的账号（`SentinelRules` 给 agent 管理用；`PeerSentinelRules` 给对端哨兵互相认证与投票用）。哨兵故障转移失败时先查这三处（`pitfalls.md` 第 29、30 条）。
+- agent 状态采集会上报集群节点 ID 与槽位（`clusterSelf`），控制台的再均衡预览依赖它们。
 - agent 单元**不能**启用会触发 `NoNewPrivileges` 的沙箱选项（wrapper 靠 sudo 提权），有 `internal/wrapper/packaging_test.go` 防回退。
 
 ## 4. 变更编排（`orch`）

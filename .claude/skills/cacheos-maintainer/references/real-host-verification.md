@@ -75,9 +75,21 @@ for u in sycache-agent sycache-console sycache; do userdel $u; groupdel $u; done
 
 清理后核对：`systemctl list-units --all 'sycache*'`、`ls /usr/bin/sycache* /etc/systemd/system/sycache*`、`getent passwd | grep sycache`、`ss -ltn | grep -E ':(<实例端口>|<控制台端口>) '` 全为空。再删除本机的测试私钥、签发工具和构建产物。
 
-## 6. 已验证 / 未验证范围（截至 v0.2.2）
+## 6. 只有一台服务器时：用 systemd 容器模拟多台主机
 
-- 已在真机验证：单机实例创建、写入；agent 自升级（含自动重启）；引擎升级（0.1.0→新版）实例带数据起来；授权过期只读行为与启停；重启控制台 / agent 不影响实例。
-- **未在真实多主机环境验证**：主从、哨兵、集群、在线迁移、迁槽（含"副本等主节点就绪""迁移锁""创建请求构造"这类逻辑只有单测）。
-- 未在真机验证：Web 命令行、备份恢复、扩展模块（模块包只在容器里验证过）、aarch64 真机、麒麟 / 统信。
-- 真机验证用的是测试密钥构建，**不是已签名的正式控制台 / agent**（正式版没有这些二进制）。
+主从、哨兵、集群需要多台不同主机。只有一台（装了 Docker 的）服务器时，可以起若干个"主机容器"，每个是一台独立主机：自己的 systemd、主机名、IP、agent、`sycache` 用户。**这只能验证编排与协议逻辑，不能验证物理网络与跨可用区。**
+
+1. **服务器访问国际网络慢时，镜像在本机构建后上传**（服务器上 `apt` 很慢；构建 11 分钟还没装完）。本机 arm64 构建 amd64 镜像要用 `docker build --platform linux/amd64`。
+2. 镜像内容：`debian:trixie` + `systemd systemd-sysv sudo ca-certificates iproute2 procps python3` + 数据面 DEB + 测试构建的 agent / wrapper（`deploy/install-agent.sh` 里会调 `systemctl daemon-reload`，构建阶段没有 systemd，要临时放一个空的 `systemctl` 垫片，装完删掉）。`CMD ["/sbin/init"]`，`STOPSIGNAL SIGRTMIN+3`。
+3. `docker save | gzip` 导出，**分块（10 MB 一块）用 `scp` 上传并校验 SHA-256**。服务器没有 rsync；整文件 `scp` 在约 56 MB 处被服务器断开过，留下的残缺文件校验和对不上，所以每次都要比对两端 SHA-256 再使用。
+4. 服务器上 `docker load`，`docker run -d --privileged --tmpfs /run --tmpfs /tmp --hostname cos-hN`，每台容器一个。
+5. 控制台改成监听 docker 网桥地址（`CACHEOS_GRPC_LISTEN=172.17.0.1:29443`，`CACHEOS_GRPC_HOSTS` 加上 `172.17.0.1`，`CACHEOS_GRPC_ADVERTISE=172.17.0.1:29443`）。**不要用服务器本机的 agent 当其中一台主机**：它上报的地址是 `127.0.0.1`，跨主机复制会指向自己。
+6. 每台容器：`POST /hosts/enroll` 拿到命令，`docker exec cos-hN bash -c "<命令>"` 执行；`GET /hosts` 看到 `online`、地址是容器 IP。
+7. 形态与主机数：主从 ≥ 2 台，**哨兵 5 台**，集群 3 分片 × 1 副本 ≥ 2 台（见 `pitfalls.md` 第 33 条）。内存开小（每实例 64 MB）；服务器上还有别的服务时先看 `free -m`。
+8. 故障转移测试用 `docker stop` 整台主机容器（agent 与实例一起下线），比只杀实例进程更接近整机故障（杀进程会被 systemd 很快拉起）。
+9. 清理：控制台删单元 → `docker rm -f` 容器 → `docker image rm` 镜像 → 卸载控制台与包。**只删自己创建的**，用清理前后的容器名单做对比，确认服务器上其他服务没被碰。
+10. 探查工具：哨兵看 `SENTINEL SENTINELS <名>` 的 `flags`；集群看各节点自己的 `CLUSTER NODES`；用测试机上 agent 保存的管理账号（`/var/lib/sycache-agent/instances/<端口>.json` 里的 `admin_password`，账号名 `sycache-ops`，经 Unix Socket 连接，仅限测试环境）。
+
+## 7. 已验证 / 未验证范围
+
+见 `pitfalls.md` 末尾"已知未验证 / 未做"，那里是唯一维护的清单，这里不重复，避免两处不一致。

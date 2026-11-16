@@ -83,3 +83,64 @@ func TestSetConfLines(t *testing.T) {
 		t.Fatalf("got %q want %q", out, want)
 	}
 }
+
+// 哨兵靠主 / 从节点上的 __sentinel__:hello 频道互相发现；数据节点上的哨兵账号只有命令权限而没有
+// 频道权限时（ACL 默认拒绝全部频道），哨兵永远凑不够法定票数，不会自动故障转移（真机验证发现）。
+func TestDataNodeSentinelACLGrantsOnlyTheHelloChannel(t *testing.T) {
+	st := &State{Port: 7001, BindAddress: "10.0.0.7"}
+	var line string
+	for _, l := range strings.Split(ACLFile(st, "s3cret", nil), "\n") {
+		if strings.HasPrefix(l, "user sycache-sentinel ") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatal("no sycache-sentinel user in server ACL")
+	}
+	fields := strings.Fields(line)
+	hasHello := false
+	for _, f := range fields {
+		switch f {
+		case "&__sentinel__:hello":
+			hasHello = true
+		case "allchannels", "&*":
+			t.Fatalf("sentinel account on a data node must not get every channel: %s", line)
+		}
+	}
+	if !hasHello {
+		t.Fatalf("sentinel account on a data node needs &__sentinel__:hello to publish and subscribe: %s", line)
+	}
+}
+
+// 哨兵之间互相连接（PING、投票）需要认证：被连哨兵的 default 用户是关的，没有 sentinel-user / sentinel-pass
+// 时对端 PING 一直被拒，哨兵互相判 +sdown，凑不够法定票数，不会故障转移（真机验证发现）。
+func TestSentinelConfLetsPeerSentinelsAuthenticateAndVote(t *testing.T) {
+	l := Layout{Root: "/home/atwasoft/sycache", RunDir: "/run/sycache", LogDir: "/var/log/sycache"}
+	st := &State{Port: 7000, Kind: agentv1.Kind_KIND_SENTINEL, BindAddress: "10.0.0.7", AdminPassword: "adminpw"}
+	conf := l.SentinelConf(st, &agentv1.CreateInstance{SentinelMonitorName: "sent", SentinelMasterHost: "10.0.0.1", SentinelMasterPort: 7000, SentinelQuorum: 2, Masterauth: "s3cret"})
+	for _, want := range []string{"sentinel sentinel-user sycache-sentinel\n", "sentinel sentinel-pass s3cret\n"} {
+		if !strings.Contains(conf, want) {
+			t.Errorf("missing %q so peer sentinels cannot authenticate to each other:\n%s", want, conf)
+		}
+	}
+	var line string
+	for _, ln := range strings.Split(conf, "\n") {
+		if strings.HasPrefix(ln, "user sycache-sentinel ") {
+			line = ln
+		}
+	}
+	if line == "" {
+		t.Fatalf("sentinel needs a sycache-sentinel user for its peers:\n%s", conf)
+	}
+	for _, want := range []string{" on ", "+ping", "+client|setname", "+sentinel|is-master-down-by-addr", "+auth"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("peer account must allow %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "s3cret") {
+		t.Errorf("peer account must store only a password hash: %s", line)
+	}
+	if strings.Contains(line, "+sentinel|failover") || strings.Contains(line, "+sentinel|monitor") || strings.Contains(line, "allcommands") || strings.Contains(line, "+@all") {
+		t.Errorf("peer account must not get management commands: %s", line)
+	}
+}
