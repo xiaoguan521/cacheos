@@ -57,6 +57,11 @@ func (m *Manager) Status(ctx context.Context, port uint32) *agentv1.InstanceStat
 	if st.Kind == agentv1.Kind_KIND_SENTINEL {
 		return s
 	}
+	if s.ClusterEnabled {
+		if n, err := c.Do(ctx, "CLUSTER", "NODES"); err == nil {
+			s.ClusterNodeId, s.ClusterSlots = clusterSelf(n.Text())
+		}
+	}
 	if cfg, err := configGet(ctx, c, managedNames); err == nil {
 		s.Config = cfg
 		s.ConfigDigest = Digest(cfg)
@@ -75,6 +80,27 @@ func (m *Manager) Status(ctx context.Context, port uint32) *agentv1.InstanceStat
 		}
 	}
 	return s
+}
+
+// clusterSelf 从 CLUSTER NODES 的输出里取出本节点（myself）的节点 ID 与已确定的槽位区间（逗号分隔，
+// 不含迁移中的 [..] 标记）。控制台的槽位再均衡预览依赖心跳上报的这两个值。找不到 myself 时返回空。
+func clusterSelf(nodes string) (id, slots string) {
+	for _, line := range strings.Split(nodes, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || !strings.Contains(f[2], "myself") {
+			continue
+		}
+		var ranges []string
+		if len(f) > 8 {
+			for _, tok := range f[8:] {
+				if !strings.HasPrefix(tok, "[") {
+					ranges = append(ranges, tok)
+				}
+			}
+		}
+		return f[0], strings.Join(ranges, ",")
+	}
+	return "", ""
 }
 
 // ReplicationOffsets 读取本机实例 INFO replication 中的复制偏移，供控制台的滚动重启门禁（规格书 6.4 第 1 步）使用。
