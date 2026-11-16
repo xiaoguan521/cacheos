@@ -83,3 +83,31 @@ func TestSetConfLines(t *testing.T) {
 		t.Fatalf("got %q want %q", out, want)
 	}
 }
+
+// 哨兵靠主 / 从节点上的 __sentinel__:hello 频道互相发现；数据节点上的哨兵账号只有命令权限而没有
+// 频道权限时（ACL 默认拒绝全部频道），哨兵永远凑不够法定票数，不会自动故障转移（真机验证发现）。
+func TestDataNodeSentinelACLGrantsOnlyTheHelloChannel(t *testing.T) {
+	st := &State{Port: 7001, BindAddress: "10.0.0.7"}
+	var line string
+	for _, l := range strings.Split(ACLFile(st, "s3cret", nil), "\n") {
+		if strings.HasPrefix(l, "user sycache-sentinel ") {
+			line = l
+		}
+	}
+	if line == "" {
+		t.Fatal("no sycache-sentinel user in server ACL")
+	}
+	fields := strings.Fields(line)
+	hasHello := false
+	for _, f := range fields {
+		switch f {
+		case "&__sentinel__:hello":
+			hasHello = true
+		case "allchannels", "&*":
+			t.Fatalf("sentinel account on a data node must not get every channel: %s", line)
+		}
+	}
+	if !hasHello {
+		t.Fatalf("sentinel account on a data node needs &__sentinel__:hello to publish and subscribe: %s", line)
+	}
+}

@@ -201,3 +201,18 @@ func TestSycacheCliSymlinkLifecycle(t *testing.T) {
 		t.Errorf("build-rpm.sh must add a %%postun section running postremove.sh")
 	}
 }
+
+// 实例（用户 sycache）写出的 dump.rdb、sycache.conf 要被 agent（用户 sycache-agent，同属 sycache 组）读取：
+// 备份直接读 RDB，参数变更在 CONFIG REWRITE 之后读配置计算哈希。UMask=0077 会抹掉组权限，
+// 备份与参数变更都会失败（真机验证发现）。umask 要保留组读、去掉其他人权限。
+func TestInstanceUnitKeepsGroupReadForAgent(t *testing.T) {
+	for _, path := range []string{"dataplane/packaging/sycache@.service", "dataplane/packaging/sycache-sentinel@.service"} {
+		unit := readPackaging(t, path)
+		if !strings.Contains(unit, "\nUMask=0027\n") {
+			t.Fatalf("%s must set UMask=0027 so the agent (same group) can read RDB and config files:\n%s", path, unit)
+		}
+		if strings.Contains(unit, "UMask=0077") {
+			t.Fatalf("%s: UMask=0077 hides the instance's RDB and config from the agent", path)
+		}
+	}
+}

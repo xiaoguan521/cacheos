@@ -46,8 +46,9 @@ var ReplRules = []string{"-@all", "+psync", "+sync", "+replconf", "+ping", "+aut
 var ClusterRules = []string{"~*", "&*", "-@all", "+restore", "+restore-asking", "+select", "+ping", "+auth"}
 
 // DataSentinelRules：数据节点上供 sycache-sentinel 监控和切换使用的最小权限。
+// 哨兵靠 __sentinel__:hello 频道互相发现并凑够法定票数，ACL 默认拒绝全部频道，所以必须单独授予这一个频道，不能放开 allchannels。
 // SENTINEL 子命令只存在于哨兵进程，不能写入普通 server 的 ACL 文件。
-var DataSentinelRules = []string{"-@all", "+multi", "+exec", "+slaveof", "+replicaof", "+ping", "+info", "+role",
+var DataSentinelRules = []string{"&__sentinel__:hello", "-@all", "+multi", "+exec", "+slaveof", "+replicaof", "+ping", "+info", "+role",
 	"+config|get", "+config|set", "+config|rewrite", "+client|setname", "+client|kill", "+subscribe", "+publish", "+script|kill", "+auth"}
 
 // SentinelRules：哨兵进程自身支持的监控与切换权限。普通 server 上的
