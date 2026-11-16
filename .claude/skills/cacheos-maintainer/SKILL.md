@@ -26,6 +26,7 @@ CacheOS = 数据面 **sycache**（锁定版本的 Valkey 源码 + 一个改名 p
 
 | 你要做的事 | 先读 |
 |---|---|
+| 刚接手项目，想知道先读什么、先跑什么、第一个改动怎么做 | `references/onboarding.md` |
 | 想知道某个功能在哪、模块之间怎么配合 | `references/architecture.md` |
 | 改代码前要走哪些步骤、改哪些文件、跑哪些检查（API、数据库、protobuf、agent、wrapper、前端、参数目录、改名规则、模块、版本号） | `references/change-playbooks.md` |
 | 发版、打 tag、验证已发布的包、CI 工作流怎么触发 | `references/release-and-ci.md` |
