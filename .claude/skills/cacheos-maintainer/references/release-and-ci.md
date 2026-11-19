@@ -17,6 +17,7 @@
 | `p2-p6-acceptance.yml` | 手动 / PR 改控制台、agent、前端、接口路径 | 控制台 / agent / 前端 lint+build、浏览器端到端、S3 兼容回归；`tongsuo`（国密变体）仅手动 |
 | `modules.yml` | 手动 | 扩展模块构建冒烟；填 `release_tag` 时只验证**已发布**的包（见下） |
 | `release-clients.yml` | 手动 | 对**已发布**版本跑 Java / Node / .NET（及 Python / Go）客户端验证，x86_64 与 aarch64 都跑 |
+| `engine-upgrade.yml` | 手动 | 引擎升级演练：装已发布的旧版本 DEB，经控制台（CI 临时密钥构建）升级到新版本再切回，核对引擎版本、进程重启、数据完整、篡改签名被拒；x86_64 与 aarch64 原生运行器。新版本包来自某次 `binary-packages` 运行的产物（`to_run_id`）或已发布标签（`to_tag`）。脚本与签名工具在 `test/upgrade/` |
 | `p1-verify.yml` | 手动 | P1 数据面完整验证（含客户端矩阵） |
 
 ## 3. 发版流程
