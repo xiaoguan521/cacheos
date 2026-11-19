@@ -61,3 +61,20 @@ replace_exact \
   '*Loading RDB produced by Valkey version*' \
   '*Loading RDB produced by SyCache version*' \
   1
+# 9.1.4 新增的用例里也有品牌字样 / 字段名断言（9.1.3 没有这些位置）。
+replace_exact \
+  tests/unit/cluster/auto-failover-on-shutdown.tcl \
+  '*Valkey is now ready to exit, bye bye*' \
+  '*SyCache is now ready to exit, bye bye*' \
+  1
+replace_exact \
+  tests/unit/cluster/cli.tcl \
+  '*Could not connect to Valkey at 127.0.0.1:[srv -2 port]:*' \
+  '*Could not connect to SyCache at 127.0.0.1:[srv -2 port]:*' \
+  1
+# INFO 字段 valkey_version 改名为 sycache_engine_version（值仍是上游版本，REPLCONF version 依赖它）。
+replace_exact \
+  tests/integration/replication.tcl \
+  '[s valkey_version]' \
+  '[s sycache_engine_version]' \
+  1
