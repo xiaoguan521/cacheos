@@ -107,6 +107,7 @@ for i in "${!HOSTS[@]}"; do
 done
 for h in "${HOSTS[@]}"; do
   wait_for 90 "$h systemd up" systemd_up "$h"
+  docker exec "$h" ls -la /opt/cacheos/deploy /opt/cacheos/bin /opt/cacheos/dataplane/packaging/agent-scripts
   docker exec "$h" bash /opt/cacheos/deploy/install-agent.sh /opt/cacheos/bin/sycache-agent /opt/cacheos/bin/sycache-wrapper >/dev/null
   echo "$h ip $(container_ip "$h"): $(docker exec "$h" "$SY/bin/sycache-server" --version)"
 done
