@@ -75,6 +75,7 @@ func main() {
 			cfg.Server = serverFromState(*stateDir)
 		}
 		a := conn.New(cfg, log)
+		go a.RecoverInstances(ctx) // 主机刚开机时拉起应当运行的实例；不等控制台，也不看授权
 		if err := a.Run(ctx); err != nil && ctx.Err() == nil {
 			fatal(log, "run", err)
 		}

@@ -88,6 +88,9 @@ type State struct {
 	WebCLIPassword string            `json:"webcli_password,omitempty"` // Web 命令行专用账号口令（只存本机）
 	Modules        []string          `json:"modules,omitempty"`         // 新建时选择的扩展模块（ADR 0002），之后不可变
 	CreatedAt      time.Time         `json:"created_at"`
+	// DesiredRunning 记录这个实例是否应当在运行：创建、启动、重启后为 true，控制台停止后为 false。
+	// 指针：老版本 agent 写的状态里没有这个字段（nil），开机恢复对它们一律不动，免得把运维人员早先停掉的实例拉起来。
+	DesiredRunning *bool `json:"desired_running,omitempty"`
 }
 
 // Runner 执行 sycache-wrapper（按切片调用，不经过 shell）。
@@ -124,6 +127,8 @@ type Manager struct {
 	Active func(ctx context.Context, port uint32, kind agentv1.Kind) bool // systemd 单元是否在运行；为空时只看套接字
 	// ReadyTimeout 是 Create 等待新实例就绪的时长；为零时用 60 秒。
 	ReadyTimeout time.Duration
+	// BootID 返回本机这次开机的标识；为空时读 /proc/sys/kernel/random/boot_id。
+	BootID func() (string, error)
 
 	mu    sync.Mutex
 	locks map[uint32]*sync.Mutex
@@ -345,7 +350,7 @@ func (m *Manager) Create(ctx context.Context, c *agentv1.CreateInstance) (*agent
 			return nil, errf("INVALID", "module %s is not installed on this host", name)
 		}
 	}
-	st := &State{Port: port, Kind: kind, BindAddress: bind, Modules: c.GetModules(), Revision: c.GetRevisionId(), Params: params, AdminPassword: randomSecret(), ReadPassword: randomSecret(), WebCLIPassword: randomSecret(), CreatedAt: time.Now().UTC()}
+	st := &State{Port: port, Kind: kind, BindAddress: bind, Modules: c.GetModules(), Revision: c.GetRevisionId(), Params: params, AdminPassword: randomSecret(), ReadPassword: randomSecret(), WebCLIPassword: randomSecret(), CreatedAt: time.Now().UTC(), DesiredRunning: boolPtr(true)}
 	dir := m.L.InstanceDir(port)
 	if err := os.Mkdir(dir, 0o2770); err != nil {
 		return nil, err
@@ -448,6 +453,10 @@ func (m *Manager) Action(ctx context.Context, port uint32, a agentv1.InstanceAct
 		if out, err := m.Run(ctx, verb, p); err != nil {
 			return nil, errf("INTERNAL", "%s failed: %v %s", verb, err, out)
 		}
+		// 启动命令成功就记下"应当运行"：即使稍后等就绪超时，操作人想要的也是它在运行。
+		if err := m.setDesiredRunning(st, true); err != nil {
+			return nil, err
+		}
 		s, err := m.waitReady(ctx, st, 120*time.Second)
 		if err != nil {
 			return s, err
@@ -461,6 +470,9 @@ func (m *Manager) Action(ctx context.Context, port uint32, a agentv1.InstanceAct
 	case agentv1.InstanceAction_STOP:
 		if out, err := m.Run(ctx, "stop", p); err != nil {
 			return nil, errf("INTERNAL", "stop failed: %v %s", err, out)
+		}
+		if err := m.setDesiredRunning(st, false); err != nil { // 操作人停的，主机重启后不要拉起来
+			return nil, err
 		}
 		return m.Status(ctx, port), nil
 	case agentv1.InstanceAction_DELETE:
@@ -1693,4 +1705,104 @@ func SystemdActive(ctx context.Context, port uint32, kind agentv1.Kind) bool {
 		unit = fmt.Sprintf("sycache-sentinel@%d.service", port)
 	}
 	return exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", unit).Run() == nil
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+func (m *Manager) setDesiredRunning(st *State, want bool) error {
+	st.DesiredRunning = boolPtr(want)
+	if err := m.save(st); err != nil {
+		return errf("INTERNAL", "record whether instance %d should run: %v", st.Port, err)
+	}
+	return nil
+}
+
+// bootRecoveryParallel 是开机恢复同时拉起的实例数上限：大实例加载数据很吃内存和磁盘。
+const bootRecoveryParallel = 4
+
+// bootRecoveryStartTimeout 是恢复一个实例时等待 wrapper start 的上限；Type=notify 的单元要等加载完数据才返回。
+const bootRecoveryStartTimeout = 30 * time.Minute
+
+// RecoverResult 是开机恢复里对一个实例的处理结果。
+type RecoverResult struct {
+	Port uint32 // 0 表示不属于某个实例（例如记录开机标识失败）
+	Err  error
+}
+
+func (m *Manager) currentBootID() (string, error) {
+	if m.BootID != nil {
+		return m.BootID()
+	}
+	b, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	return strings.TrimSpace(string(b)), err
+}
+
+func (m *Manager) bootMarkerPath() string {
+	return filepath.Join(filepath.Dir(m.L.StateDir), "boot_id")
+}
+
+// RecoverAfterBoot 在主机新一次开机后，把"应当运行"却没在运行的受管实例拉起来（经 wrapper start，不新增任何提权）。
+//
+// 只在开机标识变了时才做：agent 自升级或崩溃重启不会去动一个被 systemd 判定崩溃循环的实例。
+// 没有上次的开机记录（第一次运行）时只记录不恢复，因为分不清是新开机还是新装的 agent。
+// 状态里没有 DesiredRunning 的老实例、被控制台停止的实例、已经在运行的实例都不动。
+// 恢复与授权、控制台连接无关：授权失效不得停止任何实例，开机后因授权过期不拉起，等于停了它们。
+// 开机记录在处理完之后才写入：恢复到一半 agent 被重启，下次会接着处理剩下的（每一步都是幂等的）。
+func (m *Manager) RecoverAfterBoot(ctx context.Context) []RecoverResult {
+	cur, err := m.currentBootID()
+	if err != nil || cur == "" {
+		return []RecoverResult{{Err: fmt.Errorf("read boot id: %w", err)}}
+	}
+	prevRaw, _ := os.ReadFile(m.bootMarkerPath())
+	prev := strings.TrimSpace(string(prevRaw))
+	if prev == cur {
+		return nil
+	}
+	var results []RecoverResult
+	if prev != "" {
+		results = m.recoverAll(ctx)
+	}
+	if err := writeAtomic(m.bootMarkerPath(), []byte(cur), 0o600); err != nil {
+		results = append(results, RecoverResult{Err: fmt.Errorf("record boot id: %w", err)})
+	}
+	return results
+}
+
+func (m *Manager) recoverAll(ctx context.Context) []RecoverResult {
+	var (
+		mu      sync.Mutex
+		results []RecoverResult
+		wg      sync.WaitGroup
+		sem     = make(chan struct{}, bootRecoveryParallel)
+	)
+	for _, port := range m.Ports() {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(port uint32) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			attempted, err := m.recoverOne(ctx, port)
+			if attempted {
+				mu.Lock()
+				results = append(results, RecoverResult{Port: port, Err: err})
+				mu.Unlock()
+			}
+		}(port)
+	}
+	wg.Wait()
+	return results
+}
+
+func (m *Manager) recoverOne(ctx context.Context, port uint32) (attempted bool, err error) {
+	defer m.lock(port)()
+	st, err := m.Load(port)
+	if err != nil || st.DesiredRunning == nil || !*st.DesiredRunning || m.running(ctx, st) {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, bootRecoveryStartTimeout)
+	defer cancel()
+	if out, err := m.Run(ctx, "start", strconv.Itoa(int(port))); err != nil {
+		return true, errf("INTERNAL", "start after boot failed: %v %s", err, out)
+	}
+	return true, nil
 }

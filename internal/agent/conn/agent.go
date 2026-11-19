@@ -225,6 +225,21 @@ func (a *Agent) load() (*tls.Config, error) {
 	return &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: pool}, nil
 }
 
+// RecoverInstances 在主机新一次开机后拉起应当运行的实例（见 instance.Manager.RecoverAfterBoot）。
+// 它不依赖控制台连接，也不检查授权：授权失效不得停止任何实例，开机后因此不拉起等于停了它们。
+func (a *Agent) RecoverInstances(ctx context.Context) {
+	for _, r := range a.M.RecoverAfterBoot(ctx) {
+		switch {
+		case r.Err != nil && r.Port == 0:
+			a.log.Warn("boot recovery", "err", r.Err)
+		case r.Err != nil:
+			a.log.Warn("could not start instance after boot", "port", r.Port, "err", r.Err)
+		default:
+			a.log.Info("started instance after host boot", "port", r.Port)
+		}
+	}
+}
+
 // Run 保持与控制台的连接，断线后指数退避重连（1s → 60s），直到 ctx 结束。
 // 每次重连前重新读取注册身份：节点被吊销后在本机重新注册，运行中的 agent 无需重启即可换用新身份。
 func (a *Agent) Run(ctx context.Context) error {
