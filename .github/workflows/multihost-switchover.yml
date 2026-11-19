@@ -1,0 +1,92 @@
+name: multihost-switchover
+
+# 多主机切换演练：三个带 systemd 的容器当作三台被管主机（各有自己的文件系统、IP、agent），控制台在运行器上。
+# 创建一主两从的主从单元（每台主机一个实例），经控制台做协调切换，核对跨主机复制、切换后角色、
+# 实例重启后角色是否保持、控制台是否报角色不符。
+# 局限：容器不是物理机（内核、时钟共享，同一个 Docker 网桥），没有真实的跨机网络与断电。
+# 控制台与 agent 用本次运行临时生成的密钥构建，不是正式签名的构建。只手动触发。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "数据面：已发布的标签（装它的 DEB）"
+        required: true
+        default: "v0.2.5"
+
+permissions:
+  contents: read
+
+jobs:
+  switchover:
+    name: switchover drill (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            deb_arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download the data plane DEB and verify its checksum
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?$ ]] || { echo "bad tag $TAG" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/deb"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/deb" \
+            --pattern "sycache_*_${{ matrix.deb_arch }}.deb" --pattern SHA256SUMS
+          deb="$(find "$RUNNER_TEMP/deb" -maxdepth 1 -name 'sycache_*.deb' -print -quit)"
+          test -n "$deb"
+          (cd "$RUNNER_TEMP/deb" && grep -F "$(basename "$deb")" SHA256SUMS | sha256sum -c -)
+          echo "FROM_DEB=$deb" >>"$GITHUB_ENV"
+
+      - name: Build the console, agent and wrapper with this run's ephemeral key
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          keys="$RUNNER_TEMP/work/keys"
+          mkdir -p "$bin"
+          go build -o "$bin/ciutil" ./test/upgrade/ciutil
+          "$bin/ciutil" keygen "$keys"
+          pub="$(cat "$keys/pub.b64")"
+          base=github.com/xiaoguan521/cacheos/internal
+          go build -trimpath -ldflags "-s -w -X $base/version.Version=ci-drill -X $base/version.BuildDate=$(date -u +%F) -X $base/version.Commit=${GITHUB_SHA::12} -X $base/pkgsig.ciKey=$pub -X $base/license.ciKey=$pub" \
+            -o "$bin/" ./cmd/sycache-console ./cmd/sycache-agent ./cmd/sycache-wrapper
+
+      - name: Run the multi-host switchover drill
+        run: |
+          set -euo pipefail
+          sudo -E env "PATH=$PATH" \
+            WORK="$RUNNER_TEMP/work" BIN="$RUNNER_TEMP/bin" PKG_ARCH="${{ matrix.deb_arch }}" \
+            bash test/multihost/run.sh
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          sudo journalctl --no-pager -u sycache-console >"$RUNNER_TEMP/logs/console.txt" 2>&1 || true
+          for h in mh-a mh-b mh-c; do
+            sudo docker exec "$h" journalctl --no-pager -u sycache-agent -u 'sycache@*' >"$RUNNER_TEMP/logs/$h-journal.txt" 2>&1 || true
+            sudo docker cp "$h:/var/log/sycache" "$RUNNER_TEMP/logs/$h-var-log-sycache" >/dev/null 2>&1 || true
+          done
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/logs" || true
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: multihost-switchover-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
