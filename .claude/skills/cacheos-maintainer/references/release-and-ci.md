@@ -18,6 +18,7 @@
 | `modules.yml` | 手动 | 扩展模块构建冒烟；填 `release_tag` 时只验证**已发布**的包（见下） |
 | `release-clients.yml` | 手动 | 对**已发布**版本跑 Java / Node / .NET（及 Python / Go）客户端验证，x86_64 与 aarch64 都跑 |
 | `engine-upgrade.yml` | 手动 | 引擎升级演练：装已发布的旧版本 DEB，经控制台（CI 临时密钥构建）升级到新版本再切回，核对引擎版本、进程重启、数据完整、篡改签名被拒；x86_64 与 aarch64 原生运行器。新版本包来自某次 `binary-packages` 运行的产物（`to_run_id`）或已发布标签（`to_tag`）。脚本与签名工具在 `test/upgrade/` |
+| `multihost-switchover.yml` | 手动 | 多主机切换演练：三个带 systemd 的容器当三台被管主机（各有文件系统、IP、agent），控制台在运行器上；一主两从分布在三台主机，核对跨主机复制、协调切换后只有一个主且换了主机、其余实例都指向新主、写入三台可见、新主 / 旧主实例重启后角色保持、控制台无角色不符告警。装已发布标签的 DEB（`tag`），控制台与 agent 用 CI 临时密钥构建。**容器不是物理机**（内核、时钟共享，同一 Docker 网桥）。脚本在 `test/multihost/` |
 | `p1-verify.yml` | 手动 | P1 数据面完整验证（含客户端矩阵） |
 
 ## 3. 发版流程

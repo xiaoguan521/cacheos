@@ -655,12 +655,14 @@ func (s *Service) failover(ctx context.Context, r *opRun, unitID uint) error {
 	// 重新探测全部实例，按实际角色更新期望角色
 	newMaster := ""
 	var promoted *store.Instance
+	upstream := map[uint]*agentv1.InstanceStatus{} // 实例 ID → 切换后探测到的状态
 	for _, in := range insts {
 		res, err := s.send(ctx, in.HostID, &agentv1.Probe{Port: in.Port})
 		if err != nil {
 			continue
 		}
 		st := res.GetInstance()
+		upstream[in.ID] = st
 		s.saveStatus(in, st)
 		in.Role = st.GetRole()
 		desired := "replica"
@@ -682,6 +684,36 @@ func (s *Service) failover(ctx context.Context, r *opRun, unitID uint) error {
 			return fmt.Errorf("switchover done, but the new master's role could not be written to its config (it would come back as a replica after a restart): %w", err)
 		}
 		r.step(name, promoted.ID, "ok", "")
+		return s.repointReplicas(ctx, r, insts, promoted, upstream)
+	}
+	return nil
+}
+
+// repointReplicas 把仍然挂在旧上游下的从节点重新指向新主节点（REPLICAOF + CONFIG REWRITE）。
+// 引擎的 FAILOVER 只让旧主节点改成新主节点的从节点；一主多从时，没被提升的从节点仍从旧主节点复制，
+// 形成 新主 → 旧主 → 该节点 的链：复制延迟叠加，旧主节点一停它就失去上游，重启后配置里也还是旧上游。
+// 已经指向新主节点的实例（旧主节点就是）不重复下发。失败要让操作人看到，不能吞掉。
+func (s *Service) repointReplicas(ctx context.Context, r *opRun, insts []*store.Instance, promoted *store.Instance, probed map[uint]*agentv1.InstanceStatus) error {
+	ph, err := store.First[store.Host](s.Store, promoted.HostID)
+	if err != nil {
+		return err
+	}
+	host := hostAddress(ph)
+	for _, in := range insts {
+		st := probed[in.ID]
+		if in.ID == promoted.ID || in.Kind != "server" || st == nil {
+			continue
+		}
+		if st.GetMasterHost() == host && st.GetMasterPort() == promoted.Port {
+			continue
+		}
+		name := "把 " + s.instName(in) + " 重新指向新主节点 " + s.instName(promoted)
+		req := &agentv1.SetReplication{Port: in.Port, ReplicaOf: &agentv1.ReplicaOf{Host: host, Port: promoted.Port}}
+		if _, err := s.send(ctx, in.HostID, req); err != nil {
+			r.step(name, in.ID, "failed", err.Error())
+			return fmt.Errorf("switchover done, but %s could not be re-pointed to the new master (it still follows the old master): %w", s.instName(in), err)
+		}
+		r.step(name, in.ID, "ok", "")
 	}
 	return nil
 }

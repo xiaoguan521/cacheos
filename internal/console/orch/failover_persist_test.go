@@ -35,8 +35,12 @@ func (f *failoverSender) Send(_ context.Context, _ uint, m *agentv1.ServerMessag
 		return &agentv1.CommandResult{Status: agentv1.CommandResult_OK}, nil
 	case *agentv1.ServerMessage_Probe:
 		p := b.Probe.Port
-		return &agentv1.CommandResult{Status: agentv1.CommandResult_OK, Instance: &agentv1.InstanceStatus{
-			Port: p, Kind: agentv1.Kind_KIND_SERVER, State: agentv1.State_STATE_RUNNING, Role: f.roles[p]}}, nil
+		st := &agentv1.InstanceStatus{Port: p, Kind: agentv1.Kind_KIND_SERVER, State: agentv1.State_STATE_RUNNING, Role: f.roles[p]}
+		if p == 7001 && f.roles[p] == "slave" {
+			// 引擎的 FAILOVER 会让旧主节点改成新主节点（10.0.0.2:7002）的从节点，探测能看到上游。
+			st.MasterHost, st.MasterPort = "10.0.0.2", 7002
+		}
+		return &agentv1.CommandResult{Status: agentv1.CommandResult_OK, Instance: st}, nil
 	case *agentv1.ServerMessage_Replication:
 		if f.replFails {
 			return nil, errors.New("agent unreachable")
