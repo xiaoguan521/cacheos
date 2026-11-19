@@ -18,7 +18,7 @@ var Releases = []Release{
 		Upstream:       "valkey 9.1.4",
 		UpstreamCommit: "8efb5bb3dd3b69f707777352a105bbea911affd3",
 		Patches:        []string{"0001-sycache-rename.patch"},
-		CVEs:           []string{"CVE-2026-130822"},
+		CVEs:           []string{},
 	},
 	{
 		Product:        "0.2.4",
