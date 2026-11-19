@@ -94,8 +94,9 @@ log "1. 建网络、镜像和三台被管主机（容器）"
 docker network create --subnet "$SUBNET" --gateway "$GATEWAY" "$NET" >/dev/null
 IMG="$WORK/image"; rm -rf "$IMG"; mkdir -p "$IMG/opt/cacheos/dataplane/packaging" "$IMG/opt/cacheos/bin"
 cp "$FROM_DEB" "$IMG/sycache.deb"
-cp -r "$ROOT/deploy" "$IMG/opt/cacheos/deploy"
-cp -r "$ROOT/dataplane/packaging/agent-scripts" "$IMG/opt/cacheos/dataplane/packaging/agent-scripts"
+# deploy/ 里的服务单元和 sudoers 是指向 dataplane/packaging 的符号链接：必须解引用，否则镜像里是悬空链接。
+cp -rL "$ROOT/deploy" "$IMG/opt/cacheos/deploy"
+cp -rL "$ROOT/dataplane/packaging/agent-scripts" "$IMG/opt/cacheos/dataplane/packaging/agent-scripts"
 cp "$BIN/sycache-agent" "$BIN/sycache-wrapper" "$IMG/opt/cacheos/bin/"
 cp "$ROOT/test/multihost/Dockerfile" "$IMG/Dockerfile"
 docker build -q -t cacheos-mh-host "$IMG" >/dev/null
