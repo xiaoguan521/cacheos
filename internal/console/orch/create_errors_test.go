@@ -2,6 +2,7 @@ package orch
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"sync"
@@ -85,5 +86,52 @@ func TestRunCreateStopsWhenACLUsersCannotBeLoaded(t *testing.T) {
 	}
 	if len(snd.sends) != 0 {
 		t.Fatalf("%d commands sent to agents; no instance may be created without its ACL users", len(snd.sends))
+	}
+}
+
+// probeAfterCreateFailure：创建指令发送失败，随后的 Probe 命令本身成功，但回报实例状态。
+type probeAfterCreateFailure struct {
+	state agentv1.State
+}
+
+func (p *probeAfterCreateFailure) Online(uint) bool { return true }
+func (p *probeAfterCreateFailure) Send(_ context.Context, _ uint, m *agentv1.ServerMessage, _ time.Duration) (*agentv1.CommandResult, error) {
+	if _, ok := m.Body.(*agentv1.ServerMessage_Probe); ok {
+		return &agentv1.CommandResult{Status: agentv1.CommandResult_OK, Instance: &agentv1.InstanceStatus{State: p.state}}, nil
+	}
+	return nil, errors.New("agent unreachable")
+}
+
+// 扩容创建实例发送失败后，Probe 命令成功但实例并未运行：不能记为创建成功。
+func TestRunScaleDoesNotTreatNonRunningProbeAsCreated(t *testing.T) {
+	for _, state := range []agentv1.State{agentv1.State_STATE_FAILED, agentv1.State_STATE_STOPPED} {
+		svc, _, u := createFixture(t)
+		svc.GW = &probeAfterCreateFailure{state: state}
+		master := &store.Instance{UnitID: u.ID, HostID: 1, Port: 7001, Kind: "server", Desired: "master", State: "running"}
+		added := &store.Instance{UnitID: u.ID, HostID: 1, Port: 7002, Kind: "server", Desired: "replica"}
+		for _, in := range []*store.Instance{master, added} {
+			if err := svc.Store.DB.Create(in).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := svc.Store.DB.Create(&store.ParamRevision{ID: u.RevisionID, UnitID: u.ID, Params: "{}"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		op := &store.Operation{UnitID: u.ID, Kind: "scale", Status: store.OpPrechecked}
+		if err := svc.Store.DB.Create(op).Error; err != nil {
+			t.Fatal(err)
+		}
+		r := &opRun{s: svc, op: op}
+		err := svc.runScale(context.Background(), r, u.ID, ScaleSpec{AddedInstanceIDs: []uint{added.ID}})
+		if err == nil {
+			t.Fatalf("state %v: runScale succeeded; want a pause when the added instance is not running", state)
+		}
+		var got store.Operation
+		if e := svc.Store.DB.First(&got, op.ID).Error; e != nil {
+			t.Fatal(e)
+		}
+		if got.Status != store.OpPaused {
+			t.Fatalf("state %v: operation status %q, want %q", state, got.Status, store.OpPaused)
+		}
 	}
 }
