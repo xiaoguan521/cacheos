@@ -23,7 +23,22 @@ JAR="$WORK/cookies.txt"
 mkdir -p "$WORK"
 
 log() { printf '\n== %s\n' "$*"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
+# 失败时打印现场，省得为定位一个权限问题再多跑一轮。
+diagnose() {
+  echo "---- diagnostics ----"
+  ls -ld /home/atwasoft /home/atwasoft/sycache /home/atwasoft/sycache/instances /run/sycache /var/log/sycache /var/lib/sycache-agent 2>&1 || true
+  id sycache-agent 2>&1 || true
+  local pid; pid="$(systemctl show -p MainPID --value sycache-agent 2>/dev/null || true)"
+  if [[ -n "$pid" && "$pid" != 0 ]]; then
+    echo "agent pid $pid; groups: $(grep -E '^(Groups|Uid|Gid):' "/proc/$pid/status" | tr '\n' ' ')"
+    echo "agent mount namespace view:"
+    nsenter -t "$pid" -m ls -ld /home/atwasoft/sycache /home/atwasoft/sycache/instances 2>&1 || true
+    grep -E 'atwasoft|sycache' "/proc/$pid/mountinfo" 2>/dev/null | head -10 || true
+  fi
+  systemctl show sycache-agent -p ProtectHome -p ProtectSystem -p ReadWritePaths -p ReadOnlyPaths -p InaccessiblePaths -p SupplementaryGroups 2>&1 || true
+  echo "---- end diagnostics ----"
+}
+fail() { echo "FAIL: $*" >&2; diagnose >&2; exit 1; }
 
 # api METHOD PATH [JSON]：写请求带 X-Requested-With 与新的 TOTP 验证码；返回响应体，HTTP 状态码写入 $WORK/status。
 TOTP_SECRET=""
