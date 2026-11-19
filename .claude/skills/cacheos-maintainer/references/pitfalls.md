@@ -58,7 +58,7 @@
 31. **读 `CLUSTER NODES` 要跳过 `handshake` / `noaddr` 节点**（`clusterNodeIDs`）。握手中节点的 ID 是临时随机值，握手完成会换掉；拿它去 `CLUSTER REPLICATE` 会得到 `ERR Unknown node`，创建集群失败。
 32. **agent 要上报 `cluster_node_id` 与 `cluster_slots`**（来自 `CLUSTER NODES` 的 myself 行，`clusterSelf`）。控制台的槽位再均衡预览读这两个值，agent 不报的话预览永远是 `has not reported its cluster state yet`。
 33. **形态对主机数的要求**（都要求"不同机器"）：主从至少 2 台；**哨兵 5 台**（2 个数据实例 + 3 个哨兵各占一台，`host_ids` 若指定必须列满 5 台）；集群每个分片的主副本在不同主机上，3 分片 × 1 副本最少 2 台，分片之间可以共用主机。单台服务器只能测单机。
-34. **主机重启后实例不会自动起来。** wrapper 按设计不提供 `enable`，实例单元是 `disabled`，agent 重启后也不会主动拉起已受管的实例。在容器模拟的主机上：停掉主节点所在主机再启动，旧主实例一直是 `stopped`，没有重新以从节点身份加入。这是**未决的产品缺口**（可选方向：agent 启动时对受管实例执行 `start`，或创建实例时 `enable`；任何一种都动到 wrapper 的安全边界，要先评审）。接手时不要假设"重启主机会自愈"。
+34. **主机重启后实例由 agent 拉起，但有边界。** wrapper 仍不提供 `enable`，实例单元是 `disabled`。agent 在进程启动时调 `instance.Manager.RecoverAfterBoot`：只有 `/var/lib/sycache-agent/boot_id` 记录的开机标识变了才恢复；对状态里 `desired_running=true` 且没在运行的实例，经 wrapper `start` 拉起（并发上限 4，与授权、控制台连接无关）。创建 / 启动 / 重启后意图为真，控制台停止后为假；**老 agent 写的状态没有该字段（nil），一律不恢复**，直到下次启动 / 重启。第一次运行（没有开机记录）只记录不恢复。角色以实例配置为准：控制台的协调切换会把新旧主的角色都写进配置，绕过控制台手动改复制关系才可能让开机后的角色与期望不一致，纯主从形态的单元问题列表会提示（见第 35 条）。**只用测试替身与模拟（停单元 + 改开机标识 + 重启 agent）验证过，没有真机重启过。**
 35. **协调切换（`FAILOVER`）只改写旧主节点的配置，新主节点要另外持久化。** 引擎的 `FAILOVER` 之后，新主节点磁盘上的配置仍写着 `replicaof 旧主`，而 agent 只对执行 `FAILOVER` 的旧主节点做 `CONFIG REWRITE`：只重启新主一台（主机重启、需要重启的滚动参数变更），两个节点就互为从节点，整组没有可写主（用上游 9.1.4 实测，`internal/agent/instance/failover_persist_integration_test.go` 有对照）。控制台现在在切换成功后向新主下发 `SetReplication`（不带主节点 = `REPLICAOF NO ONE` + `CONFIG REWRITE`），下发失败则操作 FAILED。哨兵形态由哨兵自己改写配置，集群形态靠 nodes.conf，不受影响。纯主从形态的单元详情还会在上报角色与期望角色不一致时给出问题提示（哨兵 / 集群形态不比较，期望角色不随它们的切换更新）。
 36. **扩容创建失败后的 Probe 兜底要核对"是不是这次创建的那个"。** Probe 按端口查询，不带创建身份；只看"在运行"会把同端口上遗留的、角色不对的实例记成创建成功。`probeMatchesCreate`（`internal/console/orch/scale.go`）核对形态、是否集群、角色，以及从节点复制的主节点地址；集群形态所有新实例最初都是 master，只核对"是集群节点"。还在加载、报不出角色的实例按"无法确认"处理（暂停），恢复时再核对。
 
@@ -79,7 +79,7 @@
 - 迁移的 `full_incremental`（复制流增量）模式与最终切换（cutover）。
 - **真实多台物理机**（跨机网络、跨可用区反亲和）、aarch64 真机、麒麟 V10 / 统信 UOS 实机。
 - 集群的原生 TLS、哨兵 / 集群形态下的备份恢复、集群形态下的扩展模块。
-- 主机重启后的恢复行为（第 34 条，已知缺口）。
+- 主机**真实重启**后的恢复行为（第 34 条：只有测试替身和模拟验证过）。
 - 没有用**已签名的正式控制台 / agent**做过端到端验证（正式版不发布这些二进制，只有测试密钥构建的验证）。
 - 前端没有单元测试框架，只有 `web/e2e/ui-acceptance.cjs` 端到端冒烟；`web/src/utils` 里的纯逻辑无测试。
 - 国密（P6）认证、跨厂商迁移演练仍待环境。
