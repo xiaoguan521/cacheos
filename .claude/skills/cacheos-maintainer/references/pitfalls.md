@@ -59,6 +59,8 @@
 32. **agent 要上报 `cluster_node_id` 与 `cluster_slots`**（来自 `CLUSTER NODES` 的 myself 行，`clusterSelf`）。控制台的槽位再均衡预览读这两个值，agent 不报的话预览永远是 `has not reported its cluster state yet`。
 33. **形态对主机数的要求**（都要求"不同机器"）：主从至少 2 台；**哨兵 5 台**（2 个数据实例 + 3 个哨兵各占一台，`host_ids` 若指定必须列满 5 台）；集群每个分片的主副本在不同主机上，3 分片 × 1 副本最少 2 台，分片之间可以共用主机。单台服务器只能测单机。
 34. **主机重启后实例不会自动起来。** wrapper 按设计不提供 `enable`，实例单元是 `disabled`，agent 重启后也不会主动拉起已受管的实例。在容器模拟的主机上：停掉主节点所在主机再启动，旧主实例一直是 `stopped`，没有重新以从节点身份加入。这是**未决的产品缺口**（可选方向：agent 启动时对受管实例执行 `start`，或创建实例时 `enable`；任何一种都动到 wrapper 的安全边界，要先评审）。接手时不要假设"重启主机会自愈"。
+35. **协调切换（`FAILOVER`）只改写旧主节点的配置，新主节点要另外持久化。** 引擎的 `FAILOVER` 之后，新主节点磁盘上的配置仍写着 `replicaof 旧主`，而 agent 只对执行 `FAILOVER` 的旧主节点做 `CONFIG REWRITE`：只重启新主一台（主机重启、需要重启的滚动参数变更），两个节点就互为从节点，整组没有可写主（用上游 9.1.4 实测，`internal/agent/instance/failover_persist_integration_test.go` 有对照）。控制台现在在切换成功后向新主下发 `SetReplication`（不带主节点 = `REPLICAOF NO ONE` + `CONFIG REWRITE`），下发失败则操作 FAILED。哨兵形态由哨兵自己改写配置，集群形态靠 nodes.conf，不受影响。纯主从形态的单元详情还会在上报角色与期望角色不一致时给出问题提示（哨兵 / 集群形态不比较，期望角色不随它们的切换更新）。
+36. **扩容创建失败后的 Probe 兜底要核对"是不是这次创建的那个"。** Probe 按端口查询，不带创建身份；只看"在运行"会把同端口上遗留的、角色不对的实例记成创建成功。`probeMatchesCreate`（`internal/console/orch/scale.go`）核对形态、是否集群、角色，以及从节点复制的主节点地址；集群形态所有新实例最初都是 master，只核对"是集群节点"。还在加载、报不出角色的实例按"无法确认"处理（暂停），恢复时再核对。
 
 ## 已知未验证 / 未做（接手时先看这里）
 

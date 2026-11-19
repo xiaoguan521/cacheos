@@ -113,6 +113,17 @@ jobs:
             -o "$bin/" ./cmd/sycache-console ./cmd/sycache-agent ./cmd/sycache-wrapper
           ls -l "$bin"
 
+      - name: Agent integration tests against the new package's real engine
+        run: |
+          set -euo pipefail
+          pkg="$RUNNER_TEMP/new-package"
+          mkdir -p "$pkg"
+          tar -xzf "$TO_TARBALL" -C "$pkg" ./home/atwasoft/sycache/bin
+          # 协调切换后新主节点的角色必须已写进配置：重启后仍是主；不持久化的对照组重启后是从节点（引擎的行为）。
+          SYCACHE_BIN="$pkg/home/atwasoft/sycache/bin" go test -count=1 -v \
+            -run 'TestIntegrationNewMasterKeepsItsRoleAcrossRestartAfterSwitchover|TestIntegrationWithoutPersistingARestartedNewMasterBecomesAReplicaAgain' \
+            ./internal/agent/instance
+
       - name: Run the upgrade drill
         run: |
           set -euo pipefail
