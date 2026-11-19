@@ -422,7 +422,9 @@ func (s *Service) runScale(ctx context.Context, r *opRun, unitID uint, req Scale
 		if sendErr != nil {
 			// A process may have been created just before the console crashed. A
 			// successful probe makes the create boundary idempotent on resume.
-			if probe, probeErr := s.send(ctx, in.HostID, &agentv1.Probe{Port: in.Port}); probeErr == nil {
+			// Probe 命令成功只说明 agent 应答了，实例本身可能是 FAILED / STOPPED，
+			// 所以还要看回报的状态；没有在运行就不能算创建成功。
+			if probe, probeErr := s.send(ctx, in.HostID, &agentv1.Probe{Port: in.Port}); probeErr == nil && probeReportsCreated(probe.GetInstance()) {
 				res = probe
 			} else {
 				r.step(step, in.ID, "failed", sendErr.Error())
@@ -899,4 +901,13 @@ func parseSlotNumber(raw string) (uint64, error) {
 		n = n*10 + uint64(r-'0')
 	}
 	return n, nil
+}
+
+// probeReportsCreated 判断 Probe 回报的实例状态是否说明进程已经建好并在运行（含加载数据、等待重启生效）。
+func probeReportsCreated(st *agentv1.InstanceStatus) bool {
+	switch st.GetState() {
+	case agentv1.State_STATE_RUNNING, agentv1.State_STATE_LOADING, agentv1.State_STATE_PENDING_RESTART:
+		return true
+	}
+	return false
 }
