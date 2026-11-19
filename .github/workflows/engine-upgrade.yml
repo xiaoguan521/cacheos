@@ -126,7 +126,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/logs"
           sudo journalctl --no-pager -u sycache-console -u sycache-agent -u 'sycache@*' >"$RUNNER_TEMP/logs/journal.txt" 2>&1 || true
           sudo cp -r /var/log/sycache "$RUNNER_TEMP/logs/var-log-sycache" 2>/dev/null || true
-          sudo chmod -R a+r "$RUNNER_TEMP/logs" || true
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/logs" || true
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@v4

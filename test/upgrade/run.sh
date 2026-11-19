@@ -23,7 +23,23 @@ JAR="$WORK/cookies.txt"
 mkdir -p "$WORK"
 
 log() { printf '\n== %s\n' "$*"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
+# 失败时打印现场，省得为定位一个权限问题再多跑一轮。
+diagnose() {
+  echo "---- diagnostics ----"
+  getfacl -p /home/atwasoft/sycache /home/atwasoft/sycache/instances 2>&1 | head -30 || true
+  ls -ld /home/atwasoft /home/atwasoft/sycache /home/atwasoft/sycache/instances /run/sycache /var/log/sycache /var/lib/sycache-agent 2>&1 || true
+  id sycache-agent 2>&1 || true
+  local pid; pid="$(systemctl show -p MainPID --value sycache-agent 2>/dev/null || true)"
+  if [[ -n "$pid" && "$pid" != 0 ]]; then
+    echo "agent pid $pid; groups: $(grep -E '^(Groups|Uid|Gid):' "/proc/$pid/status" | tr '\n' ' ')"
+    echo "agent mount namespace view:"
+    nsenter -t "$pid" -m ls -ld /home/atwasoft/sycache /home/atwasoft/sycache/instances 2>&1 || true
+    grep -E 'atwasoft|sycache' "/proc/$pid/mountinfo" 2>/dev/null | head -10 || true
+  fi
+  systemctl show sycache-agent -p ProtectHome -p ProtectSystem -p ReadWritePaths -p ReadOnlyPaths -p InaccessiblePaths -p SupplementaryGroups 2>&1 || true
+  echo "---- end diagnostics ----"
+}
+fail() { echo "FAIL: $*" >&2; diagnose >&2; exit 1; }
 
 # api METHOD PATH [JSON]：写请求带 X-Requested-With 与新的 TOTP 验证码；返回响应体，HTTP 状态码写入 $WORK/status。
 TOTP_SECRET=""
@@ -59,7 +75,8 @@ cli() {
   pw="$(jq -r .webcli_password "/var/lib/sycache-agent/instances/$PORT.json")"
   "$HOME_SY/bin/sycache-cli" -s "/run/sycache/sycache-$PORT.sock" --user sycache-webcli --pass "$pw" --no-auth-warning "$@"
 }
-engine_version() { cli INFO server | tr -d '\r' | sed -n 's/^sycache_version://p'; }
+# INFO 里 sycache_version 是产品版本，sycache_engine_version 是上游引擎版本；两个都核对，写成 "产品 / 引擎"。
+engine_ids() { cli INFO server | tr -d '\r' | awk -F: '$1=="sycache_version"{v=$2} $1=="sycache_engine_version"{e=$2} END{print v " / " e}'; }
 main_pid() { systemctl show -p MainPID --value "sycache@$PORT"; }
 
 # 数据快照：固定读取一批 key 的值再取摘要，升级前后必须一致。
@@ -75,6 +92,18 @@ log "1. 安装已发布的旧版本 $FROM_VERSION"
 apt-get install -y "$FROM_DEB" >/dev/null
 test -x "$HOME_SY/bin/sycache-server" || fail "data plane not installed"
 echo "current -> $(readlink "$HOME_SY/current")"
+# 旧版本应当报告的引擎版本取自旧 DEB 自带的 BUILDINFO，而不是写死。
+FROM_UPSTREAM="$(sed -n 's/^upstream_version=//p' "$HOME_SY/current/share/BUILDINFO" | tr -d "\"'")"
+[[ -n "$FROM_UPSTREAM" ]] || fail "old package BUILDINFO has no upstream_version"
+echo "old package: product $FROM_VERSION, engine $FROM_UPSTREAM"
+# GitHub 运行器的 /home 带默认 ACL，新建目录会继承；带 ACL 的目录上 chmod 2770 只改掩码、不改继承来的组条目，
+# sycache 组因此没有写权限（agent 创建实例目录报 EACCES）。真实主机没有这种默认 ACL，这是运行器环境的问题，
+# 不是产品问题。这里把证据留在日志里，再去掉 /home/atwasoft 下的 ACL。
+if command -v getfacl >/dev/null 2>&1; then
+  echo "ACLs under /home/atwasoft before cleanup:"
+  getfacl -pR /home/atwasoft 2>/dev/null | grep -E '^(# file|user:|group:|default:|mask)' | head -40 || true
+  setfacl -R -b /home/atwasoft
+fi
 
 log "2. 安装并启动控制台与 agent（CI 临时密钥构建）"
 cat >"$WORK/console.env" <<ENV
@@ -125,11 +154,12 @@ echo "unit $UNIT_ID port $PORT"
     echo "ZADD zset:$i 1 m$i 2 n$i 3 o$i"
   done
 } | cli >/dev/null
-BEFORE_VERSION="$(engine_version)"
+BEFORE_VERSION="$(engine_ids)"
 BEFORE_PID="$(main_pid)"
 BEFORE_SNAP="$(snapshot)"
 echo "engine $BEFORE_VERSION, pid $BEFORE_PID, snapshot $BEFORE_SNAP"
-[[ "$BEFORE_VERSION" != "$TO_UPSTREAM" ]] || fail "old and new engine report the same version $BEFORE_VERSION; nothing to prove"
+[[ "$BEFORE_VERSION" == "$FROM_VERSION / $FROM_UPSTREAM" ]] || fail "before the upgrade the engine reports '$BEFORE_VERSION', want '$FROM_VERSION / $FROM_UPSTREAM'"
+[[ "$FROM_UPSTREAM" != "$TO_UPSTREAM" ]] || echo "note: old and new packages carry the same upstream engine $FROM_UPSTREAM; the product version still has to change"
 
 log "6. 导入新版本引擎包（先验证被篡改的签名会被拒绝）"
 "$BIN/ciutil" sign-package "$WORK/keys/priv.b64" sycache "$TO_VERSION" "$PKG_ARCH" standard "$TO_TARBALL" "$WORK/engine.sig"
@@ -151,9 +181,9 @@ code="$(curl -sk -o "$WORK/body" -w '%{http_code}' -b "$JAR" -H 'X-Requested-Wit
 log "7. 单元升级到 $TO_VERSION"
 api POST "/units/$UNIT_ID/upgrade" "{\"version\":\"$TO_VERSION\"}" >/dev/null; expect_status 202 upgrade
 wait_op "$(jq -r .operation.id "$WORK/body")"
-AFTER_VERSION="$(engine_version)"; AFTER_PID="$(main_pid)"; AFTER_SNAP="$(snapshot)"
+AFTER_VERSION="$(engine_ids)"; AFTER_PID="$(main_pid)"; AFTER_SNAP="$(snapshot)"
 echo "engine $AFTER_VERSION, pid $AFTER_PID, snapshot $AFTER_SNAP, current -> $(readlink "$HOME_SY/current")"
-[[ "$AFTER_VERSION" == "$TO_UPSTREAM" ]] || fail "engine version after upgrade is $AFTER_VERSION, want $TO_UPSTREAM"
+[[ "$AFTER_VERSION" == "$TO_VERSION / $TO_UPSTREAM" ]] || fail "after the upgrade the engine reports '$AFTER_VERSION', want '$TO_VERSION / $TO_UPSTREAM'"
 [[ "$AFTER_PID" != "$BEFORE_PID" ]] || fail "instance was not restarted (pid $AFTER_PID)"
 [[ "$AFTER_SNAP" == "$BEFORE_SNAP" ]] || fail "data changed across the upgrade"
 [[ "$(readlink "$HOME_SY/current")" == *"$TO_VERSION" ]] || fail "current does not point at $TO_VERSION"
@@ -163,10 +193,10 @@ api POST "/hosts/$HOST_ID/switch-version" "{\"version\":\"$FROM_VERSION\"}" >/de
 api POST "/units/$UNIT_ID/actions/restart" >/dev/null
 [[ "$(cat "$WORK/status")" == 200 || "$(cat "$WORK/status")" == 202 ]] || fail "restart: HTTP $(cat "$WORK/status")"
 if [[ "$(jq -r '.operation.id // empty' "$WORK/body")" != "" ]]; then wait_op "$(jq -r .operation.id "$WORK/body")"; fi
-for _ in $(seq 1 60); do [[ "$(engine_version 2>/dev/null || true)" == "$BEFORE_VERSION" ]] && break; sleep 2; done
-ROLLBACK_VERSION="$(engine_version)"; ROLLBACK_SNAP="$(snapshot)"
+for _ in $(seq 1 60); do [[ "$(engine_ids 2>/dev/null || true)" == "$BEFORE_VERSION" ]] && break; sleep 2; done
+ROLLBACK_VERSION="$(engine_ids)"; ROLLBACK_SNAP="$(snapshot)"
 echo "engine $ROLLBACK_VERSION, snapshot $ROLLBACK_SNAP, current -> $(readlink "$HOME_SY/current")"
-[[ "$ROLLBACK_VERSION" == "$BEFORE_VERSION" ]] || fail "engine version after rollback is $ROLLBACK_VERSION, want $BEFORE_VERSION"
+[[ "$ROLLBACK_VERSION" == "$BEFORE_VERSION" ]] || fail "after the rollback the engine reports '$ROLLBACK_VERSION', want '$BEFORE_VERSION'"
 [[ "$ROLLBACK_SNAP" == "$BEFORE_SNAP" ]] || fail "data changed across the rollback"
 
 log "PASS: $FROM_VERSION ($BEFORE_VERSION) -> $TO_VERSION ($AFTER_VERSION) -> $FROM_VERSION ($ROLLBACK_VERSION), data intact, bad signature rejected"
