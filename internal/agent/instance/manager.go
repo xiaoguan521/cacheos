@@ -122,6 +122,8 @@ type Manager struct {
 	L      Layout
 	Run    Runner
 	Active func(ctx context.Context, port uint32, kind agentv1.Kind) bool // systemd 单元是否在运行；为空时只看套接字
+	// ReadyTimeout 是 Create 等待新实例就绪的时长；为零时用 60 秒。
+	ReadyTimeout time.Duration
 
 	mu    sync.Mutex
 	locks map[uint32]*sync.Mutex
@@ -380,10 +382,33 @@ func (m *Manager) Create(ctx context.Context, c *agentv1.CreateInstance) (*agent
 		cleanup()
 		return nil, err
 	}
-	if out, err := m.Run(ctx, "start", strconv.Itoa(int(port))); err != nil {
-		return nil, errf("INTERNAL", "start failed: %v %s", err, out)
+	// 启动阶段的失败也不留半成品：目录和状态留着，同端口再次创建会一直 CONFLICT，
+	// 暂停的扩容就恢复不了。先停掉单元再清理；停不掉说明进程可能还在跑，原样保留并报错。
+	// 目录移入回收区（与删除实例一致），留下配置供排查；状态文件删除，端口即可重新创建。
+	abandon := func(cause error) error {
+		if out, err := m.Run(context.WithoutCancel(ctx), "stop", strconv.Itoa(int(port))); err != nil {
+			return errf("INTERNAL", "%v; and the unit could not be stopped, files kept: %v %s", cause, err, out)
+		}
+		trash := filepath.Join(m.L.Root, "instances", fmt.Sprintf(".trash-%d-%s", port, time.Now().UTC().Format("20060102T150405")))
+		if err := os.Rename(dir, trash); err != nil {
+			cleanup()
+		}
+		_ = os.Remove(m.L.statePath(port))
+		return cause
 	}
-	return m.waitReady(ctx, st, 60*time.Second)
+	if out, err := m.Run(ctx, "start", strconv.Itoa(int(port))); err != nil {
+		return nil, abandon(errf("INTERNAL", "start failed: %v %s", err, out))
+	}
+	timeout := m.ReadyTimeout
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	status, err := m.waitReady(ctx, st, timeout)
+	var ie *Error
+	if errors.As(err, &ie) && ie.Code == "TIMEOUT" { // 调用方取消（ctx）时进程可能正常，不清理
+		return nil, abandon(err)
+	}
+	return status, err
 }
 
 // waitReady 等待实例可经管理账号访问且不在加载数据中。
