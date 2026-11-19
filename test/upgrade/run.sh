@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 引擎升级演练：在一台真实的 systemd 主机（GitHub 运行器）上，用已发布的旧版本数据面装好，
+# 引擎升级演练（并模拟主机重启后的实例恢复）：在一台真实的 systemd 主机（GitHub 运行器）上，用已发布的旧版本数据面装好，
 # 经控制台把单元升级到新版本，再切回旧版本；每一步都核对引擎版本、进程是否重启、数据是否完整。
 #
 # 需要 root。由 .github/workflows/engine-upgrade.yml 调用，环境变量：
@@ -199,4 +199,33 @@ echo "engine $ROLLBACK_VERSION, snapshot $ROLLBACK_SNAP, current -> $(readlink "
 [[ "$ROLLBACK_VERSION" == "$BEFORE_VERSION" ]] || fail "after the rollback the engine reports '$ROLLBACK_VERSION', want '$BEFORE_VERSION'"
 [[ "$ROLLBACK_SNAP" == "$BEFORE_SNAP" ]] || fail "data changed across the rollback"
 
-log "PASS: $FROM_VERSION ($BEFORE_VERSION) -> $TO_VERSION ($AFTER_VERSION) -> $FROM_VERSION ($ROLLBACK_VERSION), data intact, bad signature rejected"
+log "9. 模拟主机重启后的恢复（运行器不能真的重启，用 停单元 + 改开机标识 + 重启 agent 模拟）"
+BOOT_FILE=/var/lib/sycache-agent/boot_id
+test -s "$BOOT_FILE" || fail "agent did not record a boot id at $BOOT_FILE"
+PID_BEFORE_BOOT="$(main_pid)"
+systemctl stop "sycache@$PORT"          # 绕过 agent：意图仍是"应当运行"，就像整机断电后实例没了
+[[ "$(systemctl is-active "sycache@$PORT" || true)" != active ]] || fail "unit still active after stop"
+printf 'simulated-previous-boot' >"$BOOT_FILE"
+systemctl restart sycache-agent
+for _ in $(seq 1 60); do [[ "$(systemctl is-active "sycache@$PORT" || true)" == active ]] && break; sleep 2; done
+[[ "$(systemctl is-active "sycache@$PORT" || true)" == active ]] || fail "instance was not started after the simulated reboot"
+for _ in $(seq 1 30); do [[ "$(engine_ids 2>/dev/null || true)" == "$BEFORE_VERSION" ]] && break; sleep 2; done
+[[ "$(engine_ids)" == "$BEFORE_VERSION" ]] || fail "instance did not come back ready after the simulated reboot"
+[[ "$(main_pid)" != "$PID_BEFORE_BOOT" ]] || fail "instance pid unchanged; it was not restarted"
+[[ "$(snapshot)" == "$BEFORE_SNAP" ]] || fail "data changed across the simulated reboot"
+journalctl -u sycache-agent --no-pager | grep -q "started instance after host boot" || fail "agent did not log the boot recovery"
+echo "recovered after simulated reboot: pid $PID_BEFORE_BOOT -> $(main_pid), data intact"
+
+# 操作人在控制台停掉的实例，主机重启后不能被拉起来。
+api POST "/units/$UNIT_ID/actions/stop" >/dev/null
+[[ "$(cat "$WORK/status")" == 200 || "$(cat "$WORK/status")" == 202 ]] || fail "stop: HTTP $(cat "$WORK/status")"
+if [[ "$(jq -r '.operation.id // empty' "$WORK/body")" != "" ]]; then wait_op "$(jq -r .operation.id "$WORK/body")"; fi
+for _ in $(seq 1 30); do [[ "$(systemctl is-active "sycache@$PORT" || true)" != active ]] && break; sleep 1; done
+[[ "$(systemctl is-active "sycache@$PORT" || true)" != active ]] || fail "console stop did not stop the unit"
+printf 'another-simulated-boot' >"$BOOT_FILE"
+systemctl restart sycache-agent
+sleep 15
+[[ "$(systemctl is-active "sycache@$PORT" || true)" != active ]] || fail "an instance stopped from the console was started after the simulated reboot"
+echo "console-stopped instance stayed stopped after the simulated reboot"
+
+log "PASS: $FROM_VERSION ($BEFORE_VERSION) -> $TO_VERSION ($AFTER_VERSION) -> $FROM_VERSION ($ROLLBACK_VERSION), data intact, bad signature rejected, boot recovery simulated"
