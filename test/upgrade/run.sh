@@ -26,6 +26,7 @@ log() { printf '\n== %s\n' "$*"; }
 # 失败时打印现场，省得为定位一个权限问题再多跑一轮。
 diagnose() {
   echo "---- diagnostics ----"
+  getfacl -p /home/atwasoft/sycache /home/atwasoft/sycache/instances 2>&1 | head -30 || true
   ls -ld /home/atwasoft /home/atwasoft/sycache /home/atwasoft/sycache/instances /run/sycache /var/log/sycache /var/lib/sycache-agent 2>&1 || true
   id sycache-agent 2>&1 || true
   local pid; pid="$(systemctl show -p MainPID --value sycache-agent 2>/dev/null || true)"
@@ -90,6 +91,14 @@ log "1. 安装已发布的旧版本 $FROM_VERSION"
 apt-get install -y "$FROM_DEB" >/dev/null
 test -x "$HOME_SY/bin/sycache-server" || fail "data plane not installed"
 echo "current -> $(readlink "$HOME_SY/current")"
+# GitHub 运行器的 /home 带默认 ACL，新建目录会继承；带 ACL 的目录上 chmod 2770 只改掩码、不改继承来的组条目，
+# sycache 组因此没有写权限（agent 创建实例目录报 EACCES）。真实主机没有这种默认 ACL，这是运行器环境的问题，
+# 不是产品问题。这里把证据留在日志里，再去掉 /home/atwasoft 下的 ACL。
+if command -v getfacl >/dev/null 2>&1; then
+  echo "ACLs under /home/atwasoft before cleanup:"
+  getfacl -pR /home/atwasoft 2>/dev/null | grep -E '^(# file|user:|group:|default:|mask)' | head -40 || true
+  setfacl -R -b /home/atwasoft
+fi
 
 log "2. 安装并启动控制台与 agent（CI 临时密钥构建）"
 cat >"$WORK/console.env" <<ENV
