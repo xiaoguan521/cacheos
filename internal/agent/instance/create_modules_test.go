@@ -46,20 +46,29 @@ func TestCreateRecordsAndRendersModules(t *testing.T) {
 	if err := os.WriteFile(m.L.ModulePath("json"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.Run = func(ctx context.Context, args ...string) (string, error) { return "", errStop }
+	// 启动失败后实例会被清理，所以在（假的）启动步骤被调用的那一刻读取已写出的文件。
+	var st *State
+	var conf, acl []byte
+	var loadErr error
+	m.Run = func(ctx context.Context, args ...string) (string, error) {
+		if args[0] != "start" {
+			return "", nil
+		}
+		st, loadErr = m.Load(port)
+		conf, _ = os.ReadFile(m.L.ConfPath(port, agentv1.Kind_KIND_SERVER))
+		acl, _ = os.ReadFile(m.L.ACLPath(port))
+		return "", errStop
+	}
 	_, err := m.Create(context.Background(), &agentv1.CreateInstance{Port: port, Modules: []string{"json"}})
 	if errCode(err) != "INTERNAL" { // 校验通过，走到了（假的）启动步骤
 		t.Fatalf("err = %v, want failure at the start step", err)
 	}
-	st, err := m.Load(port)
-	if err != nil || len(st.Modules) != 1 || st.Modules[0] != "json" {
-		t.Fatalf("state modules not recorded: %+v %v", st, err)
+	if loadErr != nil || st == nil || len(st.Modules) != 1 || st.Modules[0] != "json" {
+		t.Fatalf("state modules not recorded: %+v %v", st, loadErr)
 	}
-	conf, err := os.ReadFile(m.L.ConfPath(port, agentv1.Kind_KIND_SERVER))
-	if err != nil || !strings.Contains(string(conf), "loadmodule "+m.L.ModulePath("json")+"\n") {
-		t.Errorf("conf lacks loadmodule: %v\n%s", err, conf)
+	if !strings.Contains(string(conf), "loadmodule "+m.L.ModulePath("json")+"\n") {
+		t.Errorf("conf lacks loadmodule:\n%s", conf)
 	}
-	acl, _ := os.ReadFile(m.L.ACLPath(port))
 	if !strings.Contains(string(acl), "-json.debug") {
 		t.Errorf("acl lacks module deny rules:\n%s", acl)
 	}
