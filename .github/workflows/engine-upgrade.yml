@@ -1,0 +1,136 @@
+name: engine-upgrade
+
+# 引擎升级演练：在真实 systemd 主机（GitHub 运行器）上，装已发布的旧版本数据面，
+# 经控制台升级到新版本、再切回旧版本，核对引擎版本、进程重启与数据完整，并确认被篡改的签名被拒绝。
+# 控制台与 agent 用本次运行临时生成的密钥构建（license.ciKey / pkgsig.ciKey），不是正式签名的构建。
+# 只手动触发。新版本的包二选一：某次 binary-packages 运行的产物（发布前验证），或已发布的标签。
+on:
+  workflow_dispatch:
+    inputs:
+      from_tag:
+        description: "旧版本：已发布的标签（装它的 DEB 作为起点）"
+        required: true
+        default: "v0.2.3"
+      to_run_id:
+        description: "新版本：binary-packages 运行的 ID（取 cacheos-sycache-<架构> 产物；与 to_tag 二选一）"
+        required: false
+        default: ""
+      to_tag:
+        description: "新版本：已发布的标签（与 to_run_id 二选一）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  upgrade:
+    name: upgrade drill (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            deb_arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FROM_TAG: ${{ inputs.from_tag }}
+      TO_RUN_ID: ${{ inputs.to_run_id }}
+      TO_TAG: ${{ inputs.to_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check inputs
+        run: |
+          set -euo pipefail
+          if [[ -n "$TO_RUN_ID" && -n "$TO_TAG" ]] || [[ -z "$TO_RUN_ID" && -z "$TO_TAG" ]]; then
+            echo "give exactly one of to_run_id and to_tag" >&2
+            exit 1
+          fi
+          [[ "$FROM_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-z0-9.]+)?$ ]] || { echo "bad from_tag $FROM_TAG" >&2; exit 1; }
+
+      - name: Download the old data plane (published DEB) and verify its checksum
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/from"
+          gh release download "$FROM_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/from" \
+            --pattern "sycache_*_${{ matrix.deb_arch }}.deb" --pattern SHA256SUMS
+          deb="$(find "$RUNNER_TEMP/from" -maxdepth 1 -name 'sycache_*.deb' -print -quit)"
+          test -n "$deb"
+          (cd "$RUNNER_TEMP/from" && grep -F "$(basename "$deb")" SHA256SUMS | sha256sum -c -)
+          echo "FROM_DEB=$deb" >>"$GITHUB_ENV"
+          echo "FROM_VERSION=${FROM_TAG#v}" >>"$GITHUB_ENV"
+
+      - name: Fetch the new data plane package
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/to"
+          mkdir -p "$dest"
+          if [[ -n "$TO_RUN_ID" ]]; then
+            gh run download "$TO_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "cacheos-sycache-${{ matrix.arch }}" --dir "$dest"
+          else
+            gh release download "$TO_TAG" --repo "$GITHUB_REPOSITORY" --dir "$dest" \
+              --pattern "sycache-[0-9]*-${{ matrix.arch }}.tar.gz" --pattern SHA256SUMS
+            tarball="$(find "$dest" -name 'sycache-[0-9]*-${{ matrix.arch }}.tar.gz' ! -name 'sycache-debuginfo-*' -print -quit)"
+            (cd "$dest" && grep -F "$(basename "$tarball")" SHA256SUMS | sha256sum -c -)
+          fi
+          tarball="$(find "$dest" -type f -name 'sycache-[0-9]*-${{ matrix.arch }}.tar.gz' ! -name 'sycache-debuginfo-*' -print -quit)"
+          test -n "$tarball" || { echo "no data plane tarball found:" >&2; find "$dest" -type f >&2; exit 1; }
+          base="$(basename "$tarball")"
+          version="${base#sycache-}"; version="${version%-${{ matrix.arch }}.tar.gz}"
+          # 新包应当报告的引擎版本取自包自己的 BUILDINFO，而不是仓库里的 UPSTREAM。
+          upstream="$(tar -xzOf "$tarball" ./home/atwasoft/sycache/share/BUILDINFO | sed -n 's/^upstream_version=//p' | tr -d "\"'")"
+          test -n "$upstream" || { echo "BUILDINFO has no upstream_version" >&2; exit 1; }
+          echo "new package: $base (product $version, engine $upstream)"
+          {
+            echo "TO_TARBALL=$tarball"
+            echo "TO_VERSION=$version"
+            echo "TO_UPSTREAM=$upstream"
+          } >>"$GITHUB_ENV"
+
+      - name: Build the console, agent and wrapper with this run's ephemeral key
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/bin"
+          keys="$RUNNER_TEMP/work/keys"
+          mkdir -p "$bin"
+          go build -o "$bin/ciutil" ./test/upgrade/ciutil
+          "$bin/ciutil" keygen "$keys"
+          pub="$(cat "$keys/pub.b64")"
+          base=github.com/xiaoguan521/cacheos/internal
+          go build -trimpath -ldflags "-s -w -X $base/version.Version=ci-drill -X $base/version.BuildDate=$(date -u +%F) -X $base/version.Commit=${GITHUB_SHA::12} -X $base/pkgsig.ciKey=$pub -X $base/license.ciKey=$pub" \
+            -o "$bin/" ./cmd/sycache-console ./cmd/sycache-agent ./cmd/sycache-wrapper
+          ls -l "$bin"
+
+      - name: Run the upgrade drill
+        run: |
+          set -euo pipefail
+          sudo -E env "PATH=$PATH" \
+            WORK="$RUNNER_TEMP/work" BIN="$RUNNER_TEMP/bin" PKG_ARCH="${{ matrix.deb_arch }}" \
+            bash test/upgrade/run.sh
+
+      - name: Collect service logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          sudo journalctl --no-pager -u sycache-console -u sycache-agent -u 'sycache@*' >"$RUNNER_TEMP/logs/journal.txt" 2>&1 || true
+          sudo cp -r /var/log/sycache "$RUNNER_TEMP/logs/var-log-sycache" 2>/dev/null || true
+          sudo chmod -R a+r "$RUNNER_TEMP/logs" || true
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-upgrade-logs-${{ matrix.arch }}
+          path: ${{ runner.temp }}/logs
+          if-no-files-found: ignore
