@@ -1,0 +1,70 @@
+{
+  "document": {
+    "category": "csaf_vex",
+    "csaf_version": "2.0",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "lang": "zh-CN",
+    "publisher": {
+      "category": "vendor",
+      "name": "CacheOS",
+      "namespace": "https://cacheos.invalid"
+    },
+    "title": "CacheOS 0.2.4 VEX",
+    "tracking": {
+      "current_release_date": "2026-11-19T00:00:00Z",
+      "id": "https://cacheos.invalid/security/vex/0.2.4",
+      "initial_release_date": "2026-11-19T00:00:00Z",
+      "revision_history": [
+        {
+          "date": "2026-11-19T00:00:00Z",
+          "number": "1",
+          "summary": "Initial product VEX. Fixes CVE-2026-130822 by moving the upstream baseline to valkey 9.1.4."
+        }
+      ],
+      "status": "draft",
+      "version": "1"
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "product_name",
+        "name": "CacheOS",
+        "product": {
+          "name": "CacheOS 0.2.4",
+          "product_id": "cacheos-0.2.4",
+          "product_identification_helper": {
+            "purl": "pkg:generic/cacheos@0.2.4"
+          }
+        }
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "cve": "CVE-2026-130822",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Use-after-free in the client eviction path when maxmemory-clients is enabled; it can crash the server. Fixed upstream in valkey 9.1.4.",
+          "title": "Summary"
+        },
+        {
+          "category": "other",
+          "text": "The sycache default for maxmemory-clients is 0 (disabled); instances are affected only if an operator enables it.",
+          "title": "Exposure"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.4"
+        ]
+      }
+    }
+  ]
+}

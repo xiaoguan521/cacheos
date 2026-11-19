@@ -45,7 +45,7 @@ docs/                       NOTICE、ADR、规格书索引
 依赖：gcc、make、OpenSSL 开发包、python3；可选 libsystemd-dev（`Type=notify`）。
 
 ```bash
-git clone --branch 9.1.3 https://github.com/valkey-io/valkey.git /tmp/valkey   # 或不传 UPSTREAM_SRC，脚本自动拉取并校验哈希
+git clone --branch 9.1.4 https://github.com/valkey-io/valkey.git /tmp/valkey   # 或不传 UPSTREAM_SRC，脚本自动拉取并校验哈希
 make patch-check UPSTREAM_SRC=/tmp/valkey   # patch 与规则一致
 make sycache     UPSTREAM_SRC=/tmp/valkey   # 构建 dist/sycache-<版本>-<架构>.tar.gz
 make golden                                 # 改名黄金验收
