@@ -22,6 +22,7 @@ NET=cacheos-mh
 SUBNET=172.28.0.0/24
 GATEWAY=172.28.0.1
 HOSTS=(mh-a mh-b mh-c)
+declare -A PORT_OF
 BASE=https://127.0.0.1:28443/api/v1
 ADMIN_PW='C0nsole!2026Safe'
 JAR="$WORK/cookies.txt"
@@ -38,6 +39,12 @@ diagnose() {
     docker exec "$h" systemctl --no-pager --failed 2>&1 | head -10 || true
     docker exec "$h" journalctl --no-pager -u sycache-agent -n 40 2>&1 | tail -40 || true
     docker exec "$h" bash -c 'ls /var/lib/sycache-agent/instances 2>/dev/null; systemctl list-units "sycache@*" --no-pager 2>/dev/null' 2>&1 || true
+  done
+  for h in "${HOSTS[@]}"; do
+    p="${PORT_OF[$h]:-}"
+    [[ -n "$p" ]] || continue
+    echo "## $h:$p INFO replication"
+    hcli "$h" "$p" INFO replication 2>&1 | tr -d '\r' | grep -E '^(role|master_host|master_port|master_link_status|master_sync_in_progress|slave[0-9]|connected_slaves|master_repl_offset)' || true
   done
   journalctl --no-pager -u sycache-console -n 60 2>&1 | tail -60 || true
   echo "---- end diagnostics ----"
@@ -156,7 +163,6 @@ api GET "/units/$UNIT_ID" >"$WORK/unit.json"
 jq -c '[.instances[]|{host,port,desired}]' "$WORK/unit.json"
 
 # 实例 -> 容器 / 端口 / IP。
-declare -A PORT_OF
 for h in "${HOSTS[@]}"; do
   PORT_OF[$h]="$(jq -r --argjson i "${HID[$h]}" '.instances[]|select(.host_id==$i)|.port' "$WORK/unit.json")"
 done
