@@ -82,6 +82,14 @@ func (s *Service) ScaleUnit(unitID uint, req ScaleSpec, by string) (*store.Opera
 	if err != nil {
 		return nil, err
 	}
+	// 上一次扩容暂停后，没建好的实例记录还留在库里（state=creating）。buildScalePlan 数副本
+	// 不看实例状态，会把它们当成已有副本，新请求就不再下发创建指令却报成功。
+	// 所以先拒绝，让操作人去恢复暂停的那次扩容。
+	for _, in := range insts {
+		if in.State == "creating" {
+			return nil, fmt.Errorf("%w: instance %d (port %d) from an earlier scale is still being created; resume or resolve the paused operation first", store.ErrUnitBusy, in.ID, in.Port)
+		}
+	}
 	adds, removes := buildScalePlan(u, insts, targetShards, targetReplicas)
 	addCount := len(adds)
 	if err := s.licenseCheck(addCount, uint64(addCount)*uint64(u.MemoryMB)); err != nil {
