@@ -654,6 +654,7 @@ func (s *Service) failover(ctx context.Context, r *opRun, unitID uint) error {
 	}
 	// 重新探测全部实例，按实际角色更新期望角色
 	newMaster := ""
+	var promoted *store.Instance
 	for _, in := range insts {
 		res, err := s.send(ctx, in.HostID, &agentv1.Probe{Port: in.Port})
 		if err != nil {
@@ -664,13 +665,24 @@ func (s *Service) failover(ctx context.Context, r *opRun, unitID uint) error {
 		in.Role = st.GetRole()
 		desired := "replica"
 		if st.GetRole() == "master" {
-			desired, newMaster = "master", s.instName(in)
+			desired, newMaster, promoted = "master", s.instName(in), in
 		}
 		iq := s.q().Instance
 		_, _ = iq.WithContext(ctx).Where(iq.ID.Eq(in.ID)).Update(iq.Desired, desired)
 		in.Desired = desired
 	}
 	r.step("协调切换 "+s.instName(master), master.ID, "ok", "新主节点 "+newMaster)
+	// FAILOVER 只让旧主节点改写配置（agent 在它身上执行 CONFIG REWRITE）。新主节点磁盘上的配置仍写着
+	// replicaof 旧主：它一重启就变回旧主的从节点，而旧主的配置已指向新主，两边互为从节点，整组没有可写主。
+	// 所以切换成功后，让新主节点把"我是主节点"写进配置。写不成要让操作人看到，不能吞掉。
+	if promoted != nil && promoted.Kind == "server" {
+		name := "持久化新主节点角色 " + s.instName(promoted)
+		if _, err := s.send(ctx, promoted.HostID, &agentv1.SetReplication{Port: promoted.Port}); err != nil {
+			r.step(name, promoted.ID, "failed", err.Error())
+			return fmt.Errorf("switchover done, but the new master's role could not be written to its config (it would come back as a replica after a restart): %w", err)
+		}
+		r.step(name, promoted.ID, "ok", "")
+	}
 	return nil
 }
 

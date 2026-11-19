@@ -432,7 +432,7 @@ func (s *Service) runScale(ctx context.Context, r *opRun, unitID uint, req Scale
 			// successful probe makes the create boundary idempotent on resume.
 			// Probe 命令成功只说明 agent 应答了，实例本身可能是 FAILED / STOPPED，
 			// 所以还要看回报的状态；没有在运行就不能算创建成功。
-			if probe, probeErr := s.send(ctx, in.HostID, &agentv1.Probe{Port: in.Port}); probeErr == nil && probeReportsCreated(probe.GetInstance()) {
+			if probe, probeErr := s.send(ctx, in.HostID, &agentv1.Probe{Port: in.Port}); probeErr == nil && probeMatchesCreate(probe.GetInstance(), reqCreate) {
 				res = probe
 			} else {
 				r.step(step, in.ID, "failed", sendErr.Error())
@@ -911,11 +911,37 @@ func parseSlotNumber(raw string) (uint64, error) {
 	return n, nil
 }
 
-// probeReportsCreated 判断 Probe 回报的实例状态是否说明进程已经建好并在运行（含加载数据、等待重启生效）。
-func probeReportsCreated(st *agentv1.InstanceStatus) bool {
+// probeMatchesCreate 判断 Probe 在创建指令发送失败后回报的实例，是不是这次创建的那个。
+//
+// Probe 按端口查询，回报里没有"是谁创建的"，所以不能只看它在运行：同端口上遗留的、或别处创建的实例也在运行。
+// 这里用创建请求里能核对的事实来确认：形态（server / sentinel、是否集群）、角色，以及从节点正在复制的主节点。
+// 对不上就按失败处理（暂停），宁可让操作人确认，也不要把别的实例当成这次创建的。
+// 集群形态下所有新实例最初都是 master（之后才 CLUSTER REPLICATE），所以集群只核对"是集群节点"，不核对角色。
+// 刚启动、还在加载数据的实例可能报不出角色，同样按"无法确认"处理，等加载完恢复操作再确认。
+func probeMatchesCreate(st *agentv1.InstanceStatus, req *agentv1.CreateInstance) bool {
 	switch st.GetState() {
 	case agentv1.State_STATE_RUNNING, agentv1.State_STATE_LOADING, agentv1.State_STATE_PENDING_RESTART:
+	default:
+		return false
+	}
+	wantKind := req.GetKind()
+	if wantKind == agentv1.Kind_KIND_UNSPECIFIED {
+		wantKind = agentv1.Kind_KIND_SERVER
+	}
+	if st.GetKind() != wantKind {
+		return false
+	}
+	if wantKind != agentv1.Kind_KIND_SERVER {
 		return true
 	}
-	return false
+	if st.GetClusterEnabled() != req.GetClusterEnabled() {
+		return false
+	}
+	if req.GetClusterEnabled() {
+		return true
+	}
+	if r := req.GetReplicaOf(); r != nil && r.GetHost() != "" {
+		return st.GetRole() == "slave" && st.GetMasterHost() == r.GetHost() && st.GetMasterPort() == r.GetPort()
+	}
+	return st.GetRole() == "master"
 }

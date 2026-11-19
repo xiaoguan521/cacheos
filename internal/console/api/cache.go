@@ -533,6 +533,8 @@ func (s *Server) unitView(u store.Unit, detail bool) unitView {
 			v.Problems = append(v.Problems, fmt.Sprintf("%s 状态 %s %s", iv.Addr, in.State, in.Error))
 		case u.Status != "stopped" && in.State == "stopped":
 			v.Problems = append(v.Problems, iv.Addr+" 已停止")
+		case roleNotAsExpected(u, in):
+			v.Problems = append(v.Problems, fmt.Sprintf("%s 角色为 %s，控制台期望是%s（可能是主机重启后拉起的旧主节点，或有人绕过控制台改过复制关系）", iv.Addr, in.Role, expectedRoleName(in.Desired)))
 		case in.Role == "slave" && in.LinkStatus != "up":
 			v.Problems = append(v.Problems, iv.Addr+" 复制链路断开")
 		case in.Drifted:
@@ -1974,4 +1976,20 @@ func (s *Server) dashboard(c *gin.Context) {
 		"memory_total": memTotal, "memory_used": memUsed, "ops_per_sec": ops,
 		"operations": recent, "license": s.licView(),
 	})
+}
+
+// roleNotAsExpected 只在纯主从形态里比较上报角色与期望角色：哨兵 / 集群形态的角色由它们自己切换，
+// 期望角色不会随之更新，比较只会产生误报。尚未上报角色（空）时不判断。
+func roleNotAsExpected(u store.Unit, in *store.Instance) bool {
+	if u.Mode != store.ModeReplication || in.Kind != "server" || in.Role == "" {
+		return false
+	}
+	return (in.Desired == "replica" && in.Role == "master") || (in.Desired == "master" && in.Role == "slave")
+}
+
+func expectedRoleName(desired string) string {
+	if desired == "master" {
+		return "主节点"
+	}
+	return "从节点"
 }
