@@ -163,7 +163,7 @@ gh workflow run modules.yml -f release_tag=v0.2.0
 - 手动触发（非标签）只推送不可变的 `sha-` 标签，不会改动 `<版本>` 与 `latest`。
 - 镜像在每个架构的原生 runner 上构建，`<版本>` 标签是 x86_64 + aarch64 的多架构清单。
 - 预发布版本（带连字符）不更新 `latest`。
-- **本节工作流是新增的，尚未在真实 v* 标签上跑过**；首次发版后请先核对 Actions 日志与 `docker pull` 结果。
+- 镜像发布流程已在真实 `v*` 标签上跑过（0.2.5：数据面与控制台镜像均为 x86_64 + aarch64 多架构清单）。对 `sycache:0.2.5` 实测：匿名可 `docker pull`，启动后 `PING` 正常，`INFO server` 报告 `sycache_version:0.2.5`、`sycache_engine_version:9.1.4`，镜像内没有扩展模块。控制台镜像只有发布流水线里的冒烟测试，没有单独验证过。
 - agent、wrapper 依赖 systemd 与 root，**不做成镜像**。
 
 **使用已发布的编译环境，跳过本机构建**
@@ -504,7 +504,7 @@ sycache-cli -h <主机> -p <实例端口> --user <账号> -a '<口令>' ping
 - 镜像由 `v*` 标签的发布工作流构建并推送到 GHCR（见 3.1）：
   `ghcr.io/xiaoguan521/cacheos/sycache:<版本>` 与 `ghcr.io/xiaoguan521/cacheos/sycache-console:<版本>`，支持 amd64 / arm64。
 - agent 通过 systemd 与 root wrapper 管理本机实例，**不能在容器内运行**，所以容器里的实例**不会被控制台纳管**。容器形态适合：测试、演示、控制台容器化、不需要控制台纳管的独立实例。生产的受管实例请用第 5 节。
-- 工作流含容器冒烟测试，但新增的镜像发布流程尚未在真实标签上跑过，首次使用请先在测试环境验证。
+- 工作流含容器冒烟测试，镜像发布流程已在真实标签（0.2.5）上跑过。**数据面镜像不含扩展模块（json / search / bloom）**，需要模块请用主机安装包加 `sycache-modules`。
 
 ### 6.1 拉取镜像
 
