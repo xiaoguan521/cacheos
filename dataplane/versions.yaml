@@ -3,9 +3,47 @@
 #   - 产品版本号的每一次变化都必须对应真实的代码变化；禁止只改版本号规避扫描。
 #   - 安全补丁原样 backport 上游官方 commit，每个 CVE 一个文件 dataplane/patches/1xxx-cve-YYYY-NNNNN.patch。
 #   - 本文件、BUILDINFO 与 SBOM 必须一致，scripts/check-versions.sh 校验（make ci）。
-current: 0.2.5
+current: 0.2.6
 
 releases:
+  # 0.2.6：上游 valkey 9.1.4 → 9.1.5（上游发布于 2026-12-09，升级紧迫性 SECURITY）。
+  #   - 上游 9.1.5 的安全修复（8 个 CVE）：
+  #     * CVE-2026-125939：Lua 脚本调试器在启用调试的客户端断开时存在 use-after-free。
+  #     * CVE-2026-125940：RESTORE 加载包含重复过期字段的 hash 时存在 use-after-free。
+  #     * CVE-2026-125941：参数拆分器处理超过 4 GiB 参数时存在堆缓冲区溢出（可经 FUNCTION RESTORE 触发）。
+  #     * CVE-2026-125943：脚本调试器在 eval 失败后执行 print 命令时存在堆缓冲区溢出。
+  #     * CVE-2026-125944：哨兵 hello 消息可能泄露主节点口令并将监控重定向至攻击者地址。
+  #     * CVE-2026-125945：哨兵 hello 消息主机名中的换行符可导致配置注入。
+  #     * CVE-2026-125946：HSETEX 字段计数整数溢出，导致内存泄漏并破坏传播向量。
+  #     * CVE-2026-125947：Lua 函数调用 CLUSTER REPLICATE NO ONE 时导致运行中 Lua 状态 use-after-free。
+  #   - 同时带入上游一批复制、集群槽迁移、I/O 线程、AOF/RDB 与模块相关的崩溃和正确性修复。
+  #   - 本版直接升级上游基线，没有 backport 补丁；改名 patch 由 scripts/gen-patch.sh 在 9.1.5 上重新生成（仅行号与头部变化，仍为 32 个文件），参数目录与 9.1.4 逐字节一致。
+  #   - 升级须换新版 DEB/RPM（或经控制台引擎升级下发新版）并滚动重启实例（含哨兵实例）。见 docs/deployment.md 10.3。
+  - product: 0.2.6
+    upstream: valkey 9.1.5
+    upstream_commit: 0c5bff54799b795a4c8c960a93a54febaa907ed2
+    patches:
+      - file: 0001-sycache-rename.patch
+        kind: rename
+    modules:
+      - name: json
+        version: 1.0.3
+        commit_or_sha256: c839dcccc3570d24f2764c7025ca4cb8698e4ab6
+      - name: search
+        version: 1.2.1
+        commit_or_sha256: 788e8c90063abab69d0d3fff32206f8491c633ca
+      - name: bloom
+        version: 1.0.1
+        commit_or_sha256: 43b4e704bc8d6bd5f65529c8bd7e8488f2d54080
+    cves:
+      - CVE-2026-125939
+      - CVE-2026-125940
+      - CVE-2026-125941
+      - CVE-2026-125943
+      - CVE-2026-125944
+      - CVE-2026-125945
+      - CVE-2026-125946
+      - CVE-2026-125947
   # 0.2.5：agent 与控制台的修复，数据面二进制与补丁不变（上游 valkey 9.1.4、0001-sycache-rename.patch）。
   #   - 主机重启后，agent 把"应当运行"的实例拉起来（经 wrapper start，不新增提权）：记录每个实例是否应当运行，开机标识变化时恢复，
   #     最多同时 4 个，与授权和控制台连接无关；老 agent 写的状态没有该记录，不自动恢复，直到下一次启动 / 重启。

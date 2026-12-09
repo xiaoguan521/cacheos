@@ -1,0 +1,170 @@
+{
+  "document": {
+    "category": "csaf_vex",
+    "csaf_version": "2.0",
+    "distribution": {
+      "tlp": {
+        "label": "WHITE",
+        "url": "https://www.first.org/tlp/"
+      }
+    },
+    "lang": "zh-CN",
+    "publisher": {
+      "category": "vendor",
+      "name": "CacheOS",
+      "namespace": "https://cacheos.invalid"
+    },
+    "title": "CacheOS 0.2.6 VEX",
+    "tracking": {
+      "current_release_date": "2026-12-09T00:00:00Z",
+      "id": "https://cacheos.invalid/security/vex/0.2.6",
+      "initial_release_date": "2026-12-09T00:00:00Z",
+      "revision_history": [
+        {
+          "date": "2026-12-09T00:00:00Z",
+          "number": "1",
+          "summary": "Initial product VEX. Fixes CVE-2026-125939, CVE-2026-125940, CVE-2026-125941, CVE-2026-125943, CVE-2026-125944, CVE-2026-125945, CVE-2026-125946, and CVE-2026-125947 by moving the upstream baseline to valkey 9.1.5."
+        }
+      ],
+      "status": "draft",
+      "version": "1"
+    }
+  },
+  "product_tree": {
+    "branches": [
+      {
+        "category": "product_name",
+        "name": "CacheOS",
+        "product": {
+          "name": "CacheOS 0.2.6",
+          "product_id": "cacheos-0.2.6",
+          "product_identification_helper": {
+            "purl": "pkg:generic/cacheos@0.2.6"
+          }
+        }
+      }
+    ]
+  },
+  "vulnerabilities": [
+    {
+      "cve": "CVE-2026-125939",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Use-after-free in the Lua script debugger when the enabling client disconnects. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    },
+    {
+      "cve": "CVE-2026-125940",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Use-after-free when RESTORE loads a hash with a duplicate expired field. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    },
+    {
+      "cve": "CVE-2026-125941",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Heap buffer overflow in the argument splitter on arguments over 4 GiB, reachable through FUNCTION RESTORE. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    },
+    {
+      "cve": "CVE-2026-125943",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Heap buffer overflow in the script debugger's print command after a failed eval. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    },
+    {
+      "cve": "CVE-2026-125944",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Sentinel hello messages disclosing the primary's password and redirecting monitoring to an attacker address. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    },
+    {
+      "cve": "CVE-2026-125945",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Sentinel configuration injection through a newline in a hello hostname. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    },
+    {
+      "cve": "CVE-2026-125946",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Integer overflow in the HSETEX field count that leaks memory and corrupts the propagation vector. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    },
+    {
+      "cve": "CVE-2026-125947",
+      "notes": [
+        {
+          "category": "description",
+          "text": "Use-after-free of the running Lua state when a function calls CLUSTER REPLICATE NO ONE. Fixed upstream in valkey 9.1.5.",
+          "title": "Summary"
+        }
+      ],
+      "product_status": {
+        "fixed": [
+          "cacheos-0.2.6"
+        ]
+      }
+    }
+  ]
+}
