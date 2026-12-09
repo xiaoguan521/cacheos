@@ -14,6 +14,22 @@ type Release struct {
 
 var Releases = []Release{
 	{
+		Product:        "0.2.6",
+		Upstream:       "valkey 9.1.5",
+		UpstreamCommit: "0c5bff54799b795a4c8c960a93a54febaa907ed2",
+		Patches:        []string{"0001-sycache-rename.patch"},
+		CVEs: []string{
+			"CVE-2026-125939",
+			"CVE-2026-125940",
+			"CVE-2026-125941",
+			"CVE-2026-125943",
+			"CVE-2026-125944",
+			"CVE-2026-125945",
+			"CVE-2026-125946",
+			"CVE-2026-125947",
+		},
+	},
+	{
 		Product:        "0.2.5",
 		Upstream:       "valkey 9.1.4",
 		UpstreamCommit: "8efb5bb3dd3b69f707777352a105bbea911affd3",
